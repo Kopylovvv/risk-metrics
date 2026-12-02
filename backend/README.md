@@ -78,6 +78,7 @@ psycopg в async-режиме не работает, и `/health/ready` отве
 | POST | `/api/v1/workspaces/{id}/restore` | взять прошлый расчёт за основу `{calculation_id, expected_revision}` |
 | GET | `/metrics` | метрики Prometheus, только внутри сети (см. `docs/monitoring.md`) |
 | GET | `/api/v1/calculations/{id}/source-diff?as_of=` | сравнение расчёта с данными на сегодня: данные и DV01 было/стало |
+| GET | `/api/v1/instruments?q=&limit=` | поиск облигаций по названию и ISIN (каталог Мосбиржи, `q` от 2 символов, `limit` 1..50) |
 | GET | `/api/v1/instruments/{isin}` | карточка облигации из БД |
 | GET | `/health/live`, `/health/ready` | процесс жив / база доступна |
 
@@ -106,7 +107,7 @@ psycopg в async-режиме не работает, и `/health/ready` отве
 | 422 | `VALIDATION_ERROR` | неверный ввод; в `details[].field` указано поле |
 | 422 | `WORKSPACE_EMPTY` | расчёт пустого набора |
 | 404, 405 | `NOT_FOUND`, `METHOD_NOT_ALLOWED` | нет такого адреса / метода |
-| 503 | `DATABASE_UNAVAILABLE` | нет соединения с PostgreSQL |
+| 503 | `DATABASE_UNAVAILABLE`, `PROVIDER_UNAVAILABLE` | нет соединения с PostgreSQL или недоступен внешний источник (например, каталог Мосбиржи) |
 | 500 | `INTERNAL_ERROR` | непредвиденная ошибка (подробности только в логе сервера) |
 
 ## Расчёт DV01
@@ -222,6 +223,9 @@ CFV = количество × (номинал × цена/100 + НКД) × ку�
   сохранённые данные; показать предупреждение с датой (`data_as_of` / `fx_rate_date`)
 - у ошибок есть `request_id` (он же в заголовке `X-Request-ID`): его можно показать
   пользователю вместе с сообщением, по нему ищется запрос в логах
+- поиск облигаций: `GET /api/v1/instruments?q=<фрагмент>&limit=10` (от 2 символов, без cookie)
+  ищет без учёта регистра в любом месте названия и ISIN, возвращает `{items: [{isin, name, short_name, currency}], total}`;
+  пустой список — `200` с `items: []`, сбой Мосбиржи — `503 PROVIDER_UNAVAILABLE`
 - «сравнить с данными сегодня»: `GET /api/v1/calculations/{id}/source-diff` отдаёт по каждой
   бумаге `saved_dv01`, `current_dv01`, `dv01_change` и итог `saved_total`, `current_total`,
   `total_change`; список `changed` (цена, НКД, курс) можно подсветить. Ничего не сохраняет
