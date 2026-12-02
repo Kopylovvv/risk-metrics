@@ -46,3 +46,35 @@ class InstrumentOut(BaseModel):
             ]
         }
     }
+
+
+class InstrumentSearchItemOut(BaseModel):
+    """Одна облигация в выдаче поиска по названию и ISIN"""
+
+    isin: str
+    name: str
+    short_name: str | None = Field(None, description="Короткое биржевое название выпуска")
+    currency: str = Field(description="Валюта номинала, ISO 4217")
+
+
+class InstrumentSearchOut(BaseModel):
+    items: list[InstrumentSearchItemOut]
+    total: int = Field(description="Сколько выпусков совпало до ограничения по limit")
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "items": [
+                        {
+                            "isin": "RU000A105A95",
+                            "name": "Газпром капитал ООО ЗО34-1-Д",
+                            "short_name": "ГазКЗ-34Д",
+                            "currency": "USD",
+                        }
+                    ],
+                    "total": 1,
+                }
+            ]
+        }
+    }

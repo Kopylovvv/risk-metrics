@@ -56,6 +56,12 @@ def instrument_not_found() -> ApiError:
     return ApiError(404, "INSTRUMENT_NOT_FOUND", "Инструмент не найден")
 
 
+def provider_unavailable(
+    message: str = "Источник рыночных данных недоступен, повторите позже",
+) -> ApiError:
+    return ApiError(503, "PROVIDER_UNAVAILABLE", message)
+
+
 def validation_error(message: str, field: str | None = None) -> ApiError:
     details = [ErrorDetail(field=field, message=message)]
     return ApiError(422, "VALIDATION_ERROR", "Проверьте введённые данные", details)
@@ -139,7 +145,7 @@ _DESCRIPTIONS = {
     ),
     409: "REVISION_CONFLICT: набор изменился, expected_revision устарел",
     422: "VALIDATION_ERROR: неверный ввод, details указывает поле; WORKSPACE_EMPTY: нет сделок",
-    503: "DATABASE_UNAVAILABLE: нет соединения с PostgreSQL",
+    503: "DATABASE_UNAVAILABLE / PROVIDER_UNAVAILABLE: недоступна БД или внешний источник",
 }
 
 
