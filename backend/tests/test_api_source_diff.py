@@ -168,7 +168,7 @@ async def test_diff_without_adapters_uses_saved_data(api, engine):
     insert_snapshot(engine, insert_instrument(engine, FIXED))
     ws_id, h, rev = await workspace_with(api, (FIXED, 1))
     calc = (await calculate(api, ws_id, h, rev)).json()
-    row = (await api.get(diff_url(calc["id"]))).json()["rows"][0]
+    row = (await api.get(diff_url(calc["id"], DAY))).json()["rows"][0]
     assert (row["current_origin"], row["changed"]) == ("db", [])
 
 

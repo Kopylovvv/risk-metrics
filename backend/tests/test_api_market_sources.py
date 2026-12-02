@@ -360,16 +360,17 @@ async def test_fresh_answer_is_not_marked_as_fallback(api, moex_cbr):
 async def test_saved_snapshot_and_rate_are_marked_when_sources_are_down(api, engine, moex_cbr):
     market, fx = moex_cbr
     market.down, fx.mode = True, "down"
+    older_fx = date(2026, 10, 18)
     instrument_id = insert_instrument(engine, USD_BOND, "USD")
     insert_snapshot(engine, instrument_id, currency="USD", data_as_of=YESTERDAY)
-    insert_rate(engine, "USD", "91", YESTERDAY, "cbr")
+    insert_rate(engine, "USD", "91", older_fx, "cbr")
     ws_id, h, rev = await workspace_with(api, (USD_BOND, 1))
     calc = (await calculate(api, ws_id, h, rev)).json()
     row = calc["results"][0]
     assert row["status"] == "success"
     # интерфейс по этим полям предупреждает, что данные старые, и показывает их даты
     assert (row["market_data_fallback"], row["data_as_of"]) == (True, YESTERDAY.isoformat())
-    assert (row["fx_rate_fallback"], row["fx_rate_date"]) == (True, YESTERDAY.isoformat())
+    assert (row["fx_rate_fallback"], row["fx_rate_date"]) == (True, older_fx.isoformat())
     # признак сохранён вместе с расчётом
     again = (await api.get(f"/api/v1/calculations/{calc['id']}")).json()["results"][0]
     assert (again["market_data_fallback"], again["fx_rate_fallback"]) == (True, True)

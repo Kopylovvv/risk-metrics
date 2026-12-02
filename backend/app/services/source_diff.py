@@ -18,13 +18,16 @@ from app.enums import RowErrorCode, RowStatus
 from app.schemas.source_diff import FxData, SnapshotData, SourceDiffOut, SourceDiffRow
 from app.services.calculation import (
     BASE_CURRENCY,
+    MAX_FX_AGE_DAYS,
+    MAX_SNAPSHOT_AGE_DAYS,
     _ask,
     _fx_error,
+    _is_fresh,
     fx_source_name,
     get_calculation,
     market_source,
 )
-from app.services.market import latest_rates, latest_snapshots
+from app.services.market import latest_rates_for_dates, latest_snapshots
 
 # время получения отличается всегда, сравнивать его бессмысленно
 _NOT_COMPARED = {"retrieved_at"}
@@ -50,7 +53,7 @@ async def compare_with_source(
     }
     await db.commit()
 
-    # 2. источники, без транзакции
+    # 2a. снимки от источника, без транзакции
     snapshots: dict[str, SnapshotData] = {}
     snapshot_errors: dict[str, contracts.RowErrorCode] = {}
     for isin in saved:
@@ -62,41 +65,79 @@ async def compare_with_source(
                 valid=lambda snap, isin=isin: snap.isin == isin and snap.data_as_of <= as_of,
                 isin=isin,
             )
-            snapshots[isin] = SnapshotData.model_validate(snap, from_attributes=True)
         except contracts.MarketDataError as exc:
             snapshot_errors[isin] = exc.code
+            continue
+        if not _is_fresh(snap.data_as_of, as_of, MAX_SNAPSHOT_AGE_DAYS):
+            snapshot_errors[isin] = RowErrorCode.MISSING_MARKET_DATA
+            continue
+        snapshots[isin] = SnapshotData.model_validate(snap, from_attributes=True)
 
-    def currency_of(isin: str) -> str | None:
-        snap = snapshots.get(isin) or saved[isin].snapshot
-        return snap.currency if snap else None
+    # 2b. запасные снимки из БД только при отказе источника (в пределах 14 дней)
+    unavailable_ids = {
+        instruments[i]: i
+        for i, code in snapshot_errors.items()
+        if code == RowErrorCode.PROVIDER_UNAVAILABLE and i in instruments
+    }
+    from_db = {
+        unavailable_ids[instrument_id]: SnapshotData.model_validate(snap, from_attributes=True)
+        for instrument_id, snap in (
+            await latest_snapshots(
+                db,
+                unavailable_ids,
+                as_of,
+                provider=getattr(market, "provider", None),
+                max_age_days=MAX_SNAPSHOT_AGE_DAYS,
+            )
+        ).items()
+    }
+    await db.commit()
 
-    currencies = {currency_of(isin) for isin in saved} - {None, BASE_CURRENCY}
-    rates: dict[str, FxData] = {}
-    rate_errors: dict[str, contracts.RowErrorCode] = {}
-    for currency in currencies:
+    def fx_key_of(isin: str) -> tuple[str, date] | None:
+        snap, _ = _pick(isin, snapshots, from_db)
+        if snap is None or snap.currency == BASE_CURRENCY:
+            return None
+        return snap.currency, snap.data_as_of
+
+    # 2c. курсы ЦБ по паре (валюта номинала, дата котировки), без транзакции
+    fx_targets = {key for isin in saved if (key := fx_key_of(isin)) is not None}
+    rates: dict[tuple[str, date], FxData] = {}
+    rate_errors: dict[tuple[str, date], contracts.RowErrorCode] = {}
+    for currency, target_date in fx_targets:
         try:
             rate = await _ask(
-                fx.get_rate_to_rub(currency, as_of),
+                fx.get_rate_to_rub(currency, target_date),
                 source=fx_source_name(fx),
                 operation="fx_rate",
-                valid=lambda rate, currency=currency: (
-                    rate.currency == currency and rate.rate_date <= as_of and rate.rate_to_rub > 0
+                valid=lambda rate, currency=currency, target_date=target_date: (
+                    rate.currency == currency
+                    and rate.rate_date <= target_date
+                    and rate.rate_to_rub > 0
                 ),
                 currency=currency,
             )
-            rates[currency] = FxData.model_validate(rate, from_attributes=True)
         except contracts.MarketDataError as exc:
-            rate_errors[currency] = _fx_error(exc.code)
+            rate_errors[(currency, target_date)] = _fx_error(exc.code)
+            continue
+        if not _is_fresh(rate.rate_date, target_date, MAX_FX_AGE_DAYS):
+            rate_errors[(currency, target_date)] = RowErrorCode.MISSING_FX_RATE
+            continue
+        rates[(currency, target_date)] = FxData.model_validate(rate, from_attributes=True)
 
-    # 3. источник не ответил: последнее сохранённое в БД на ту же дату
-    ids = {instruments[i]: i for i in snapshot_errors if i in instruments}
-    from_db = {
-        ids[instrument_id]: SnapshotData.model_validate(snap, from_attributes=True)
-        for instrument_id, snap in (await latest_snapshots(db, ids, as_of)).items()
+    # 3. запасные курсы из БД только при отказе источника курсов (в пределах 14 дней)
+    unavailable_fx = {
+        key for key, code in rate_errors.items() if code == RowErrorCode.FX_PROVIDER_UNAVAILABLE
     }
     rates_from_db = {
-        cur: FxData.model_validate(rate, from_attributes=True)
-        for cur, rate in (await latest_rates(db, set(rate_errors), as_of)).items()
+        key: FxData.model_validate(rate, from_attributes=True)
+        for key, rate in (
+            await latest_rates_for_dates(
+                db,
+                unavailable_fx,
+                source=getattr(fx, "source", None),
+                max_age_days=MAX_FX_AGE_DAYS,
+            )
+        ).items()
     }
     await db.commit()
 
@@ -107,8 +148,8 @@ async def compare_with_source(
         old_fx = (
             FxData.model_validate(result.fx_rate, from_attributes=True) if result.fx_rate else None
         )
-        currency = currency_of(isin)
-        new_fx, fx_origin = _pick(currency, rates, rates_from_db)
+        fx_key = fx_key_of(isin)
+        new_fx, fx_origin = _pick(fx_key, rates, rates_from_db)
         rows_of_isin = by_isin[isin]
         saved_dv01 = _saved_dv01(rows_of_isin)
         current_dv01, dv01_error = _current_dv01(
@@ -116,7 +157,7 @@ async def compare_with_source(
             new,
             new_fx,
             snapshot_error=snapshot_errors.get(isin),
-            fx_error=rate_errors.get(currency),
+            fx_error=rate_errors.get(fx_key) if fx_key is not None else None,
             calc=calc,
         )
         rows.append(
@@ -129,7 +170,7 @@ async def compare_with_source(
                 saved_fx=old_fx,
                 current_fx=new_fx,
                 current_fx_origin=fx_origin,
-                current_fx_error=rate_errors.get(currency),
+                current_fx_error=rate_errors.get(fx_key) if fx_key is not None else None,
                 changed=_changed(old, new) + _changed(old_fx, new_fx, prefix="fx_"),
                 quantity=sum(r.input_quantity for r in rows_of_isin),
                 saved_dv01=saved_dv01,
@@ -214,7 +255,7 @@ def _snapshot(result: CalculationResult) -> SnapshotData | None:
     return SnapshotData.model_validate(result.snapshot, from_attributes=True)
 
 
-def _pick(key: str | None, fresh: dict, saved: dict) -> tuple:
+def _pick(key: str | tuple[str, date] | None, fresh: dict, saved: dict) -> tuple:
     """Новый ответ источника, иначе последнее сохранённое в БД"""
     if key in fresh:
         return fresh[key], "source"
