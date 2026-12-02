@@ -15,6 +15,7 @@
 Значения не округляются: округление (если будет) делается только при выводе
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -32,7 +33,9 @@ __all__ = [
     "FxRate",
     "FxRateProvider",
     "FxSource",
+    "InstrumentCatalog",
     "InstrumentInfo",
+    "InstrumentSearchItem",
     "MarketDataError",
     "MarketDataProvider",
     "MarketSnapshot",
@@ -55,6 +58,16 @@ class InstrumentInfo:
     name: str | None
     instrument_type: str  # например "bond"
     currency: str  # ISO 4217, валюта номинала
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentSearchItem:
+    """Позиция каталога облигаций для поиска по названию и ISIN"""
+
+    isin: str
+    name: str
+    currency: str  # ISO 4217, валюта номинала
+    short_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +164,12 @@ class MarketDataProvider(Protocol):
     async def get_snapshot(self, isin: str, as_of: date) -> MarketSnapshot:
         """Последние данные на дату ``as_of`` или раньше; фактическая дата в ``data_as_of``"""
         ...
+
+
+class InstrumentCatalog(Protocol):
+    """Справочник выпусков облигаций (Мосбиржа) для поиска по названию и ISIN"""
+
+    async def list_bonds(self) -> Sequence[InstrumentSearchItem]: ...
 
 
 class FxRateProvider(Protocol):

@@ -13,7 +13,7 @@ from app import contracts, errors
 from app.config import allowed_origins, external_sources_enabled
 from app.db import CalculationRun, Workspace
 from app.db.session import get_session
-from app.market_data import CbrFxRates, MoexMarketData
+from app.market_data import CbrFxRates, MoexBondCatalog, MoexMarketData
 from app.risk_core import calc_dv01
 from app.services.workspaces import hash_session_key
 from app.stubs.sources import NoFxRateSource, NoMarketDataSource
@@ -98,6 +98,16 @@ def get_market_data() -> contracts.MarketDataProvider:
     return NoMarketDataSource()
 
 
+# общий кэш каталога облигаций Мосбиржи между запросами (TTL задан в MoexBondCatalog)
+_moex_catalog = MoexBondCatalog()
+
+
+def get_instrument_catalog() -> contracts.InstrumentCatalog | None:
+    if external_sources_enabled():
+        return _moex_catalog
+    return None
+
+
 def get_fx_rates() -> contracts.FxRateProvider:
     if external_sources_enabled():
         return CbrFxRates()
@@ -112,5 +122,8 @@ OwnWorkspace = Annotated[Workspace, Depends(own_workspace)]
 OwnWorkspaceForChange = Annotated[Workspace, Depends(own_workspace_for_change)]
 OwnCalculation = Annotated[CalculationRun, Depends(own_calculation)]
 MarketData = Annotated[contracts.MarketDataProvider, Depends(get_market_data)]
+InstrumentCatalogDep = Annotated[
+    contracts.InstrumentCatalog | None, Depends(get_instrument_catalog)
+]
 FxRates = Annotated[contracts.FxRateProvider, Depends(get_fx_rates)]
 RiskCalculator = Annotated[contracts.RiskCalculator, Depends(get_risk_calculator)]
