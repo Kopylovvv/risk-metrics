@@ -11,6 +11,8 @@ interface TradeSectionProps {
   onAddTrade: (isin: string, quantity: number) => Promise<void>;
   onRemoveTrade: (id: string) => Promise<void>;
   onUpdateTrade: (id: string, quantity: number) => Promise<void>;
+  onClearPortfolio: () => Promise<void>;
+  canClearPortfolio: boolean;
   onCalculate: () => void;
   calculating: boolean;
   calcError: string | null;
@@ -25,6 +27,8 @@ export default function TradeSection({
   onAddTrade,
   onRemoveTrade,
   onUpdateTrade,
+  onClearPortfolio,
+  canClearPortfolio,
   onCalculate,
   calculating,
   calcError,
@@ -154,6 +158,17 @@ export default function TradeSection({
     setEditingTradeId(null);
     setEditQuantityValue('');
     setEditError(null);
+  }
+
+  async function handleClearPortfolio() {
+    lookupVersion.current += 1;
+    setLoadingInstrument(false);
+    try {
+      await onClearPortfolio();
+      cancelEditing();
+    } catch {
+      // Сообщение об ошибке очистки выводится через mutError.
+    }
   }
 
   return (
@@ -423,8 +438,19 @@ export default function TradeSection({
               <p className="text-[11px] text-red-400 mt-2">{editError}</p>
             )}
 
-            <div className="mt-3 pt-2 text-[11px] text-slate-500">
-              Сделок в портфеле: {trades.length}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2">
+              <span className="text-[11px] text-slate-500">Сделок в портфеле: {trades.length}</span>
+              <button
+                type="button"
+                disabled={mutating || !canClearPortfolio}
+                onClick={handleClearPortfolio}
+                className="min-h-8 rounded-md border border-[#263653] px-2.5 py-1 text-[11px] text-slate-300
+                  transition-colors hover:border-red-400/50 hover:text-red-300
+                  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400
+                  disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#263653] disabled:hover:text-slate-300"
+              >
+                Очистить портфель
+              </button>
             </div>
           </div>
         </div>

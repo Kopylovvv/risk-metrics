@@ -44,6 +44,21 @@ async def update_trade(
 
 
 @router.delete(
+    "",
+    response_model=WorkspaceOut,
+    summary="Очистить набор сделок, сохранив историю расчётов",
+    responses=ERRORS,
+)
+async def clear_trades(
+    workspace: OwnWorkspaceForChange,
+    db: Db,
+    expected_revision: Annotated[int, Query(ge=0)],
+):
+    await service.clear_trades(db, workspace, expected_revision)
+    return await workspace_out(db, workspace)
+
+
+@router.delete(
     "/{trade_id}",
     response_model=WorkspaceOut,
     summary="Удалить сделку",

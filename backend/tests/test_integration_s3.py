@@ -422,7 +422,7 @@ async def test_stand_data_survives_upgrade_to_head(upgraded_stand, control):
     from sqlalchemy.exc import IntegrityError
 
     ids, version, engine = upgraded_stand
-    assert version == "0006"
+    assert version == "0007"
     async with second_client() as user:
         user.headers["Cookie"] = f"rm_session={SESSION}"  # cookie, выданная старой версией
         h = {"X-CSRF-Token": csrf_token_for(SESSION)}
