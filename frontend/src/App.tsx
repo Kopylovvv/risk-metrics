@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Trade, Instrument, Workspace, CalculationResult } from '@/types/api';
 import {
   openWorkspace,
@@ -15,6 +15,7 @@ import Header from '@/components/Header';
 import TradeSection from '@/components/TradeSection';
 import InstrumentInfo from '@/components/InstrumentInfo';
 import ResultsPanel from '@/components/ResultsPanel';
+import CalculationHistory from '@/components/CalculationHistory';
 import { isResultStale } from '@/utils/helpers';
 
 export default function App() {
@@ -25,17 +26,20 @@ export default function App() {
   const [selectedInstrument, setSelectedInstrument] = useState<Instrument | null>(null);
 
   const [calcResult, setCalcResult] = useState<CalculationResult | null>(null);
-  const [timestamp, setTimestamp] = useState<string | null>(null);
   const [calculating, setCalculating] = useState(false);
   const [calcError, setCalcError] = useState<string | null>(null);
+  const [openingHistory, setOpeningHistory] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const [mutating, setMutating] = useState(false);
   const [mutError, setMutError] = useState<string | null>(null);
 
   const trades: Trade[] = workspace?.trades ?? [];
   const revision = workspace?.revision ?? 0;
+  const isHistorical = Boolean(calcResult && workspace?.lastCalculationId !== calcResult.id);
   // устаревание считается по revision: верно и после своих правок, и после 409 из-за другой вкладки
-  const isStale = isResultStale(workspace, calcResult);
+  const isStale = !isHistorical && isResultStale(workspace, calcResult);
+  const busy = mutating || calculating || openingHistory;
 
   useEffect(() => {
     let cancelled = false;
@@ -49,16 +53,7 @@ export default function App() {
         if (ws.lastCalculationId) {
           try {
             const calc = await getCalculation(ws.lastCalculationId);
-            if (!cancelled) {
-              setCalcResult(calc);
-              setTimestamp(
-                new Date(calc.createdAt).toLocaleTimeString('ru-RU', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                }),
-              );
-            }
+            if (!cancelled) setCalcResult(calc);
           } catch {
           }
         }
@@ -92,7 +87,7 @@ export default function App() {
 
   const handleAddTrade = useCallback(
     async (isin: string, quantity: number) => {
-      if (mutating || calculating) return;
+      if (busy) return;
       setMutating(true);
       setMutError(null);
       try {
@@ -114,12 +109,12 @@ export default function App() {
         setMutating(false);
       }
     },
-    [revision, mutating, calculating, applyWorkspace, handleConflict],
+    [revision, busy, applyWorkspace, handleConflict],
   );
 
   const handleRemoveTrade = useCallback(
     async (tradeId: string) => {
-      if (mutating || calculating) return;
+      if (busy) return;
       setMutating(true);
       setMutError(null);
       try {
@@ -137,12 +132,12 @@ export default function App() {
         setMutating(false);
       }
     },
-    [revision, mutating, calculating, applyWorkspace, handleConflict],
+    [revision, busy, applyWorkspace, handleConflict],
   );
 
   const handleUpdateTrade = useCallback(
     async (tradeId: string, quantity: number) => {
-      if (mutating || calculating) return;
+      if (busy) return;
       setMutating(true);
       setMutError(null);
       try {
@@ -160,26 +155,18 @@ export default function App() {
         setMutating(false);
       }
     },
-    [revision, mutating, calculating, applyWorkspace, handleConflict],
+    [revision, busy, applyWorkspace, handleConflict],
   );
 
   async function handleCalculate() {
-    if (trades.length === 0 || calculating || mutating) return;
+    if (trades.length === 0 || busy) return;
 
     setCalculating(true);
     setCalcError(null);
     try {
       const result = await runCalculation(revision);
       setCalcResult(result);
-
-      const now = new Date();
-      setTimestamp(
-        now.toLocaleTimeString('ru-RU', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }),
-      );
+      setWorkspace((current) => current && { ...current, lastCalculationId: result.id });
     } catch (err) {
       const apiErr = extractApiError(err);
       if (apiErr?.code === 'REVISION_CONFLICT') {
@@ -190,6 +177,18 @@ export default function App() {
       }
     } finally {
       setCalculating(false);
+    }
+  }
+
+  async function handleOpenCalculation(id: string) {
+    if (busy) return;
+    setOpeningHistory(true);
+    try {
+      setCalcResult(await getCalculation(id));
+      setCalcError(null);
+      resultRef.current?.scrollIntoView({ block: 'nearest' });
+    } finally {
+      setOpeningHistory(false);
     }
   }
 
@@ -245,20 +244,32 @@ export default function App() {
               onCalculate={handleCalculate}
               calculating={calculating}
               calcError={calcError}
-              mutating={mutating || calculating}
+              mutating={busy}
               mutError={mutError}
             />
           </div>
 
-          <div className="lg:col-span-7 space-y-6">
+          <div className="lg:col-span-7 min-w-0 space-y-6">
             <InstrumentInfo instrument={selectedInstrument} />
 
-            <ResultsPanel
-              result={calcResult}
-              loading={calculating}
-              isStale={isStale}
-              timestamp={timestamp}
-            />
+            {workspace && (
+              <CalculationHistory
+                workspaceId={workspace.id}
+                activeCalculationId={calcResult?.id}
+                latestCalculationId={workspace.lastCalculationId}
+                busy={busy}
+                onOpen={handleOpenCalculation}
+              />
+            )}
+
+            <div ref={resultRef}>
+              <ResultsPanel
+                result={calcResult}
+                loading={calculating}
+                isStale={isStale}
+                isHistorical={isHistorical}
+              />
+            </div>
           </div>
         </div>
       </main>

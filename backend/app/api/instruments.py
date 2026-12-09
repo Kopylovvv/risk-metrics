@@ -33,7 +33,8 @@ _isin = TypeAdapter(Isin)
     description=(
         "Ищет совпадения без учёта регистра в любом месте названия и ISIN по справочнику "
         "выпусков Мосбиржи (с кэшем в памяти). Точное совпадение ISIN всегда первое, дубли "
-        "из разных режимов торгов убираются. Пустая выдача — `200` с `items: []`, сбой "
+        "из разных режимов торгов убираются. При наличии `currency` можно искать без `q`. "
+        "Пустая выдача — `200` с `items: []`, сбой "
         "источника — `503 PROVIDER_UNAVAILABLE`"
     ),
     responses=error_responses(422, 503),
@@ -42,14 +43,20 @@ async def search(
     db: Db,
     catalog: InstrumentCatalogDep,
     market: MarketData,
-    q: Annotated[str, Query(description="Фрагмент названия или ISIN (от 2 символов)")],
+    q: Annotated[
+        str | None, Query(description="Фрагмент названия или ISIN (от 2 символов)")
+    ] = None,
     limit: Annotated[
         int,
         Query(ge=1, le=SEARCH_LIMIT_MAX, description="Максимум позиций в выдаче"),
     ] = SEARCH_LIMIT_DEFAULT,
+    currency: Annotated[
+        str | None,
+        Query(pattern=r"^[A-Z]{3}$", description="Трёхбуквенный код валюты номинала, например USD"),
+    ] = None,
 ):
-    normalized = normalize_query(q)
-    if len(normalized) < SEARCH_QUERY_MIN_LENGTH:
+    normalized = normalize_query(q or "")
+    if len(normalized) < SEARCH_QUERY_MIN_LENGTH and (q is not None or currency is None):
         raise errors.validation_error(
             f"Запрос должен содержать не менее {SEARCH_QUERY_MIN_LENGTH} символов",
             field="query.q",
@@ -60,7 +67,9 @@ async def search(
             field="query.q",
         )
     try:
-        items, total = await search_instruments(db, normalized, limit, catalog, market)
+        items, total = await search_instruments(
+            db, normalized, limit, catalog, market, currency=currency
+        )
     except contracts.MarketDataError as exc:
         raise errors.provider_unavailable() from exc
     return InstrumentSearchOut(

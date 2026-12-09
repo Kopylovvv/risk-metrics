@@ -6,20 +6,21 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from app.enums import Provider, RowErrorCode, RowStatus, RunStatus
+from app.market_date import market_today
 from app.schemas.common import DecimalStr
 
 
 class CalculationRequest(BaseModel):
     expected_revision: int = Field(ge=0)
     valuation_date: date | None = Field(
-        None, description="Дата оценки, не позже сегодняшней; по умолчанию сегодня"
+        None, description="Дата оценки, не позже сегодняшней; по умолчанию сегодня по Москве"
     )
 
     @field_validator("valuation_date")
     @classmethod
     def _not_in_future(cls, value: date | None) -> date | None:
         # рыночных данных из будущего не бывает: такой расчёт ничего не значит
-        if value is not None and value > date.today():
+        if value is not None and value > market_today():
             raise ValueError("Дата оценки не может быть позже сегодняшней")
         return value
 

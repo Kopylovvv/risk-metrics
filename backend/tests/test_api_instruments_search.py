@@ -209,6 +209,21 @@ async def test_limit_caps_items_but_preserves_total(api, moex_catalog):
     assert len(body["items"]) == 2
 
 
+async def test_currency_filters_catalog_before_limiting_and_can_stand_alone(api, moex_catalog):
+    endpoint = "/api/v1/instruments"
+
+    filtered = await api.get(endpoint, params={"q": "КАПИТАЛ", "currency": "USD", "limit": 1})
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert [item["isin"] for item in filtered.json()["items"]] == ["RU000A105A95"]
+
+    currency_only = await api.get(endpoint, params={"currency": "RUB", "limit": 1})
+    assert currency_only.status_code == 200
+    body = currency_only.json()
+    assert body["total"] == 2
+    assert [item["currency"] for item in body["items"]] == ["RUB"]
+
+
 async def test_empty_result_differs_from_source_outage(api, moex_catalog):
     fake, catalog, _ = moex_catalog
 
@@ -249,6 +264,23 @@ async def test_exact_isin_missing_from_board_falls_back_to_get_instrument(api, m
     assert market.calls == [extra_isin]
 
 
+async def test_exact_isin_fallback_respects_currency(api, moex_catalog):
+    _, _, market = moex_catalog
+    extra_isin = "RU000A0JX0J2"
+    market.extra[extra_isin] = contracts.InstrumentInfo(
+        isin=extra_isin, name="Редкая облигация", instrument_type="bond", currency="RUB"
+    )
+    matching = await api.get("/api/v1/instruments", params={"q": extra_isin, "currency": "RUB"})
+    assert matching.json()["items"][0]["isin"] == extra_isin
+
+    excluded = await api.get("/api/v1/instruments", params={"q": extra_isin, "currency": "USD"})
+    known = await api.get("/api/v1/instruments", params={"q": "RU000A105A95", "currency": "RUB"})
+    for response in (excluded, known):
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "total": 0}
+    assert market.calls == [extra_isin, extra_isin]
+
+
 @pytest.mark.parametrize(
     "params",
     [
@@ -259,6 +291,10 @@ async def test_exact_isin_missing_from_board_falls_back_to_get_instrument(api, m
         {"q": "a" * 65},
         {"q": "офз", "limit": 0},
         {"q": "офз", "limit": 51},
+        {"q": "о", "currency": "USD"},
+        {"currency": ""},
+        {"currency": "usd"},
+        {"currency": "USD1"},
     ],
 )
 async def test_search_validation_errors(api, moex_catalog, params):
@@ -272,6 +308,7 @@ async def test_offline_mode_searches_local_db_and_keeps_exact_card_endpoint(
 ):
     monkeypatch.setenv("EXTERNAL_SOURCES", "off")
     inst_id = insert_instrument(engine, FIXED, "RUB")
+    insert_instrument(engine, "RU000A105A95", "USD")
     insert_snapshot(engine, inst_id, price_pct="95")
 
     r = await api.get("/api/v1/instruments", params={"q": "38V6"})
@@ -280,6 +317,11 @@ async def test_offline_mode_searches_local_db_and_keeps_exact_card_endpoint(
     assert body["total"] == 1
     assert body["items"][0]["isin"] == FIXED
     assert body["items"][0]["currency"] == "RUB"
+
+    filtered = await api.get("/api/v1/instruments", params={"currency": "USD"})
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert [item["isin"] for item in filtered.json()["items"]] == ["RU000A105A95"]
 
     # действующий точный поиск карточки по ISIN работает без изменений
     card = await api.get(f"/api/v1/instruments/{FIXED}")

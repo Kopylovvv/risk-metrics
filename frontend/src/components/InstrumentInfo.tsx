@@ -167,7 +167,7 @@ export default function InstrumentInfo({ instrument }: InstrumentInfoProps) {
             <line x1="12" y1="8" x2="12.01" y2="8" />
           </svg>
           <span>
-            Валюта номинала {instrument.currency}: при расчёте CFV и DV01 пересчитываются в рубли (RUB) по официальному курсу ЦБ РФ на дату оценки.
+            Валюта номинала {instrument.currency}. Для пересчёта в рубли берём курс ЦБ на дату котировки или ближайший допустимый курс до неё.
           </span>
         </div>
       )}

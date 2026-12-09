@@ -78,7 +78,7 @@ psycopg в async-режиме не работает, и `/health/ready` отве
 | POST | `/api/v1/workspaces/{id}/restore` | взять прошлый расчёт за основу `{calculation_id, expected_revision}` |
 | GET | `/metrics` | метрики Prometheus, только внутри сети (см. `docs/monitoring.md`) |
 | GET | `/api/v1/calculations/{id}/source-diff?as_of=` | сравнение расчёта с данными на сегодня: данные и DV01 было/стало |
-| GET | `/api/v1/instruments?q=&limit=` | поиск облигаций по названию и ISIN (каталог Мосбиржи, `q` от 2 символов, `limit` 1..50) |
+| GET | `/api/v1/instruments?q=&currency=&limit=` | поиск облигаций по названию, ISIN и валюте номинала (каталог Мосбиржи, `q` от 2 символов, `limit` 1..50) |
 | GET | `/api/v1/instruments/{isin}` | карточка облигации из БД |
 | GET | `/health/live`, `/health/ready` | процесс жив / база доступна |
 
@@ -223,9 +223,11 @@ CFV = количество × (номинал × цена/100 + НКД) × ку�
   сохранённые данные; показать предупреждение с датой (`data_as_of` / `fx_rate_date`)
 - у ошибок есть `request_id` (он же в заголовке `X-Request-ID`): его можно показать
   пользователю вместе с сообщением, по нему ищется запрос в логах
-- поиск облигаций: `GET /api/v1/instruments?q=<фрагмент>&limit=10` (от 2 символов, без cookie)
-  ищет без учёта регистра в любом месте названия и ISIN, возвращает `{items: [{isin, name, short_name, currency}], total}`;
-  пустой список — `200` с `items: []`, сбой Мосбиржи — `503 PROVIDER_UNAVAILABLE`
+- Поиск облигаций в `GET /api/v1/instruments?q=<фрагмент>&currency=USD&limit=10`
+  ищет без учёта регистра в любом месте названия и ISIN. Фильтр `currency`
+  выбирает валюту номинала. Для поиска только по валюте `q` можно опустить.
+  Ответ содержит `{items: [{isin, name, short_name, currency}], total}`. Пустой
+  список возвращается с `200`, сбой Мосбиржи — `503 PROVIDER_UNAVAILABLE`.
 - «сравнить с данными сегодня»: `GET /api/v1/calculations/{id}/source-diff` отдаёт по каждой
   бумаге `saved_dv01`, `current_dv01`, `dv01_change` и итог `saved_total`, `current_total`,
   `total_change`; список `changed` (цена, НКД, курс) можно подсветить. Ничего не сохраняет
