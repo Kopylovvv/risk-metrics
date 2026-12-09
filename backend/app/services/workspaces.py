@@ -3,7 +3,7 @@
 import hashlib
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -124,4 +124,11 @@ async def delete_trade(
     await _bump_revision(db, workspace, expected_revision)
     # результаты прошлых расчётов остаются: trade_id в них станет NULL (ON DELETE SET NULL)
     await db.delete(trade)
+    await _commit(db, workspace)
+
+
+async def clear_trades(db: AsyncSession, workspace: Workspace, expected_revision: int) -> None:
+    await _bump_revision(db, workspace, expected_revision)
+    workspace.cleared_revision = workspace.revision
+    await db.execute(delete(Trade).where(Trade.workspace_id == workspace.id))
     await _commit(db, workspace)

@@ -16,6 +16,7 @@ import {
   mockAddTrade,
   mockUpdateTrade,
   mockDeleteTrade,
+  mockClearTrades,
   mockRunCalculation,
   mockGetCalculation,
   mockListCalculations,
@@ -216,6 +217,18 @@ export async function deleteTrade(
       headers: mutHeaders(),
     },
   );
+  return data;
+}
+
+export async function clearTrades(expectedRevision: number): Promise<Workspace> {
+  if (USE_MOCKS) {
+    return mockClearTrades(expectedRevision);
+  }
+  if (!workspaceId) throw new Error('Сессия не открыта');
+  const { data } = await api.delete<Workspace>(`/v1/workspaces/${workspaceId}/trades`, {
+    params: { expected_revision: expectedRevision },
+    headers: mutHeaders(),
+  });
   return data;
 }
 
