@@ -1,9 +1,10 @@
 import type { CalculationResult, CalculationRow } from '@/types/api';
-import { fallbackNote, rowErrorText } from '@/utils/helpers';
+import { fallbackNote, formatCalculationTime, formatCalendarDate, rowErrorText } from '@/utils/helpers';
 
 // Откуда данные строки: источник и дата котировки, для валютной бумаги ещё курс
 interface RowSourceInfo {
-  text: string;
+  quote: string;
+  rate: string | null;
   isTest: boolean;
 }
 
@@ -16,10 +17,17 @@ function rowSource(row: CalculationRow): RowSourceInfo | null {
       : row.provider === 'moex'
         ? 'Мосбиржа'
         : row.provider;
-  const quote = [providerLabel, row.dataAsOf && `от ${row.dataAsOf}`].filter(Boolean).join(' ');
-  if (!row.fxSource || !row.fxRateUsed) return { text: quote, isTest };
+  const price = row.pricePctUsed && Number(row.pricePctUsed).toLocaleString('ru-RU', {
+    maximumFractionDigits: 6,
+  });
+  const quote = [
+    providerLabel,
+    row.dataAsOf && `торги ${formatCalendarDate(row.dataAsOf)}`,
+    price && `котировка ${price}%`,
+  ].filter(Boolean).join(' · ');
+  if (!row.fxSource || !row.fxRateUsed) return { quote, rate: null, isTest };
   const rate = Number(row.fxRateUsed).toLocaleString('ru-RU', { maximumFractionDigits: 6 });
-  const fxDate = row.fxRateDate ? ` от ${row.fxRateDate}` : '';
+  const fxDate = row.fxRateDate ? ` на ${formatCalendarDate(row.fxRateDate)}` : '';
   const fxLabel =
     row.fxSource === 'demo'
       ? 'DEMO'
@@ -27,7 +35,8 @@ function rowSource(row: CalculationRow): RowSourceInfo | null {
         ? 'ЦБ РФ'
         : row.fxSource;
   return {
-    text: `${quote}; курс ${row.currency} ${rate} (${fxLabel}${fxDate})`,
+    quote,
+    rate: `Курс ${fxLabel}${fxDate} · ${rate} ₽ за 1 ${row.currency}`,
     isTest,
   };
 }
@@ -36,15 +45,16 @@ interface ResultsPanelProps {
   result: CalculationResult | null;
   loading: boolean;
   isStale: boolean;
-  timestamp: string | null;
+  isHistorical: boolean;
 }
 
 export default function ResultsPanel({
   result,
   loading,
   isStale,
-  timestamp,
+  isHistorical,
 }: ResultsPanelProps) {
+  const runTime = result?.completedAt ?? result?.createdAt;
   const successRows = result
     ? result.results.filter((r) => r.status === 'success' && r.currentFairValue)
     : [];
@@ -84,7 +94,7 @@ export default function ResultsPanel({
     <div className="space-y-3">
       <div className="rounded-xl border border-[#1a2438] bg-[#0c121e] p-5 shadow-sm min-h-[290px] flex flex-col justify-between">
         <div>
-          <div className="flex items-center justify-between mb-6 pb-3 border-b border-[#162033]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-6 pb-3 border-b border-[#162033]">
             <div className="flex items-center gap-2">
               <svg
                 className="w-4 h-4 text-slate-400"
@@ -102,8 +112,8 @@ export default function ResultsPanel({
                 Результаты расчёта: влияние на портфель
               </span>
             </div>
-            {timestamp && (
-              <div className="flex items-center gap-2">
+            {result && runTime && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                 {isStale && (
                   <span
                     id="stale-badge"
@@ -112,8 +122,11 @@ export default function ResultsPanel({
                     Результат устарел
                   </span>
                 )}
-                <span className="font-mono text-[12px] text-slate-400">
-                  {timestamp}
+                <span>Дата оценки <time dateTime={result.valuationDate}>
+                  {formatCalendarDate(result.valuationDate)}
+                </time></span>
+                <span title="Время сохранённого запуска расчёта">
+                  Расчёт в <time dateTime={runTime}>{formatCalculationTime(runTime)}</time> МСК
                 </span>
               </div>
             )}
@@ -131,6 +144,9 @@ export default function ResultsPanel({
                 <span className={`text-[12px] font-semibold ${statusColor}`}>
                   {statusLabel}
                 </span>
+                {isHistorical && (
+                  <span className="text-[11px] text-slate-400">Из истории</span>
+                )}
                 {failedCount > 0 && (
                   <span className="text-[11px] text-slate-400">
                     ({failedCount} {failedCount === 1 ? 'сделка' : failedCount < 5 ? 'сделки' : 'сделок'} с ошибкой, см. таблицу)
@@ -232,8 +248,13 @@ export default function ResultsPanel({
               )}
 
               {result.results.length > 0 && (
-                <div className="mt-4 rounded-lg border border-[#162033] bg-[#070b13] overflow-hidden">
-                  <table className="w-full text-[12px]">
+                <div
+                  className="mt-4 rounded-lg border border-[#162033] bg-[#070b13] overflow-x-auto"
+                  role="region"
+                  aria-label="Результаты по позициям"
+                  tabIndex={0}
+                >
+                  <table className="w-full min-w-[32rem] text-[12px]">
                     <thead>
                       <tr className="border-b border-[#162033] text-slate-400">
                         <th className="text-left px-3 py-2 font-medium">ISIN</th>
@@ -258,7 +279,8 @@ export default function ResultsPanel({
                                     src.isTest ? 'text-amber-400 font-medium' : 'text-slate-400'
                                   }`}
                                 >
-                                  {src.text}
+                                  {src.quote}
+                                  {src.rate && <span className="block">{src.rate}</span>}
                                 </span>
                               );
                             })()}

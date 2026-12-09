@@ -1,7 +1,7 @@
 """Расчёт DV01 через API: от сделок до сохранённого результата, история расчётов"""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,6 +12,7 @@ from app import contracts
 from app.api.deps import get_fx_rates, get_market_data, get_risk_calculator
 from app.contracts import Dv01Input
 from app.enums import CouponType, Provider, RowErrorCode
+from app.market_date import market_today
 from app.risk_core import calc_dv01
 from tests.test_api_trades import add, open_workspace, second_client, trades_url
 
@@ -402,16 +403,17 @@ async def test_missing_fx_rate(api, sources, engine):
 
 async def test_valuation_date_in_future_is_rejected(api, market_in_db, sources):
     ws_id, h, rev = await workspace_with(api, (FIXED, 1))
-    tomorrow = date.fromordinal(date.today().toordinal() + 1)
+    tomorrow = market_today() + timedelta(days=1)
     r = await calculate(api, ws_id, h, rev, valuation_date=tomorrow)
     assert (r.status_code, r.json()["details"][0]["field"]) == (422, "body.valuation_date")
 
 
 async def test_valuation_date_defaults_to_today(api, sources, engine):
-    insert_snapshot(engine, insert_instrument(engine, FIXED), data_as_of=date.today())
+    today = market_today()
+    insert_snapshot(engine, insert_instrument(engine, FIXED), data_as_of=today)
     ws_id, h, rev = await workspace_with(api, (FIXED, 1))
     calc = (await calculate(api, ws_id, h, rev, valuation_date=None)).json()
-    assert calc["valuation_date"] == date.today().isoformat()
+    assert calc["valuation_date"] == today.isoformat()
 
 
 # --- транзакции и revision -------------------------------------------------------------

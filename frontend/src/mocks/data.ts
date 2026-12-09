@@ -1,9 +1,11 @@
 import type {
   Instrument,
+  InstrumentSearchItem,
   Trade,
   Workspace,
   WorkspaceCreated,
   CalculationResult,
+  CalculationHistoryPage,
   CalculationRow,
 } from '../types/api';
 import { generateId, validateQuantity } from '../utils/helpers.ts';
@@ -111,6 +113,16 @@ export async function mockGetWorkspace(): Promise<Workspace> {
 
 export async function mockFetchInstrument(isin: string): Promise<Instrument | null> {
   return findMockInstrument(isin);
+}
+
+export function mockSearchInstruments(query: string, currency?: string): InstrumentSearchItem[] {
+  const text = query.trim().toUpperCase();
+  return mockInstruments
+    .filter((instrument) => (
+      (!currency || instrument.currency === currency)
+      && (instrument.isin.includes(text) || instrument.name?.toUpperCase().includes(text))
+    ))
+    .map(({ isin, name, currency }) => ({ isin, name: name ?? isin, currency, shortName: null }));
 }
 
 export async function mockAddTrade(
@@ -392,4 +404,15 @@ export async function mockGetCalculation(calcId: string): Promise<CalculationRes
     throw error;
   }
   return found;
+}
+
+export function mockListCalculations(offset: number, limit: number): CalculationHistoryPage {
+  const runs = [...mockCalculations.values()].reverse();
+  const items = runs.slice(offset, offset + limit).map(({ results, ...run }) => ({
+    ...run,
+    isCurrent: run.workspaceRevision === mockRevision,
+    positions: results.length,
+    failedPositions: results.filter((row) => row.status === 'failed').length,
+  }));
+  return { items, total: runs.length };
 }

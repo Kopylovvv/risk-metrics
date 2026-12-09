@@ -17,6 +17,7 @@ from app.api.deps import (
     RiskCalculator,
 )
 from app.errors import error_responses
+from app.market_date import market_today
 from app.schemas import (
     CalculationListOut,
     CalculationOut,
@@ -56,7 +57,7 @@ async def calculate(
         db,
         workspace,
         body.expected_revision,
-        body.valuation_date or date.today(),
+        body.valuation_date or market_today(),
         market,
         fx,
         calc,
@@ -78,14 +79,14 @@ async def get_calculation(run: OwnCalculation, db: Db):
 
 
 def _not_in_future(value: date | None) -> date | None:
-    if value is not None and value > date.today():
+    if value is not None and value > market_today():
         raise ValueError("Дата не может быть позже сегодняшней")
     return value
 
 
 AsOf = Annotated[
     date | None,
-    Query(description="На какую дату спросить источник; по умолчанию сегодня"),
+    Query(description="На какую дату спросить источник; по умолчанию сегодня по Москве"),
     AfterValidator(_not_in_future),
 ]
 
@@ -112,7 +113,7 @@ async def source_diff(
     calc: RiskCalculator,
     as_of: AsOf = None,
 ):
-    return await compare_with_source(db, run, as_of or date.today(), market, fx, calc)
+    return await compare_with_source(db, run, as_of or market_today(), market, fx, calc)
 
 
 @router.get(

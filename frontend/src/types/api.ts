@@ -13,6 +13,13 @@ export interface Instrument {
   provider: string | null;
 }
 
+export interface InstrumentSearchItem {
+  isin: string;
+  name: string;
+  shortName: string | null;
+  currency: string | null;
+}
+
 export interface Trade {
   id: string;
   isin: string;
@@ -73,6 +80,20 @@ export interface CalculationResult {
   results: CalculationRow[];
   createdAt: string;
   completedAt: string | null;
+}
+
+export type CalculationSummary = Pick<CalculationResult,
+  'id' | 'workspaceRevision' | 'valuationDate' | 'status' | 'totalValue' | 'currency'
+  | 'methodologyVersion' | 'createdAt' | 'completedAt'
+> & {
+  positions: number;
+  failedPositions: number;
+  isCurrent: boolean;
+};
+
+export interface CalculationHistoryPage {
+  items: CalculationSummary[];
+  total: number;
 }
 
 export interface ApiErrorDetail {

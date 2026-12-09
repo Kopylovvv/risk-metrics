@@ -136,3 +136,19 @@ export function formatNumber(value: number, digits = 4): string {
     maximumFractionDigits: digits,
   });
 }
+
+export function formatCalendarDate(value: string): string {
+  const [year, month, day] = value.split('-');
+  return year && month && day ? `${day}.${month}.${year}` : value;
+}
+
+const calculationTimeFormat = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: 'Europe/Moscow',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+export function formatCalculationTime(value: string): string {
+  return calculationTimeFormat.format(new Date(value));
+}
