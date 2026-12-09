@@ -12,6 +12,7 @@ import {
   addTrade,
   updateTrade,
   deleteTrade,
+  clearTrades,
   runCalculation,
   getCalculation,
   listCalculations,
@@ -184,6 +185,28 @@ export default function App() {
     [revision, busy, applyWorkspace, handleConflict],
   );
 
+  async function handleClearPortfolio() {
+    if (busy) return;
+    setMutating(true);
+    setMutError(null);
+    try {
+      applyWorkspace(await clearTrades(revision));
+      setCalcResult(null);
+      setCalcError(null);
+      setSelectedInstrument(null);
+    } catch (err) {
+      const apiErr = extractApiError(err);
+      if (apiErr?.code === 'REVISION_CONFLICT') {
+        await handleConflict(apiErr.message);
+      } else {
+        setMutError(getErrorMessage(err));
+      }
+      throw err;
+    } finally {
+      setMutating(false);
+    }
+  }
+
   async function handleCalculate(overrideRevision?: number) {
     const rev = overrideRevision ?? revision;
     if ((overrideRevision === undefined && trades.length === 0) || busy) return;
@@ -347,6 +370,8 @@ export default function App() {
               onAddTrade={handleAddTrade}
               onRemoveTrade={handleRemoveTrade}
               onUpdateTrade={handleUpdateTrade}
+              onClearPortfolio={handleClearPortfolio}
+              canClearPortfolio={trades.length > 0 || calcResult !== null}
               mutating={busy}
               mutError={mutError}
             />

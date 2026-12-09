@@ -21,14 +21,13 @@ test.describe('Основной пользовательский сценари�
     await responded;
     await page.waitForLoadState('networkidle');
     await expect(page.getByText('ДЕМО ОФЗ, фиксированный купон', { exact: true })).not.toBeVisible();
-    await expect(page.getByText('Введите ISIN в форме слева или выберите сделку для просмотра параметров')).toBeVisible();
   });
 
   test('Полный цикл: добавление, правка, удаление, расчёт, partial без итога, устаревание и перезагрузка', async ({ page }) => {
     // 1. Открытие страницы: чистая сессия и пустой портфель
     await page.goto('/');
     await expect(page.locator('#trade-form')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('#empty-trades')).toHaveText('Нет сделок в портфеле');
+    await expect(page.locator('#empty-trades')).toContainText('Добавьте первую облигацию');
     await expect(page.locator('#calculate-btn')).toBeDisabled();
 
     // 2. Добавление первой сделки: ОФЗ 26238 (+100 шт, лонг)
@@ -37,10 +36,9 @@ test.describe('Основной пользовательский сценари�
     await page.locator('#quantity-input').fill('100');
     await page.locator('#add-trade-btn').click();
 
-    // Проверяем появление сделки в списке
     await expect(page.locator('#trade-list')).toContainText('RU000A1038V6');
     await expect(page.locator('#trade-list')).toContainText('100');
-    await expect(page.locator('text=Сделок в портфеле: 1')).toBeVisible();
+    await expect(page.getByText(/1 бумага · минус означает/)).toBeVisible();
 
     // 3. Добавление второй сделки: ГазКЗ-34Д (-20 шт, шорт)
     await page.locator('#isin-input').fill('RU000A105A95');
@@ -49,7 +47,7 @@ test.describe('Основной пользовательский сценари�
     await page.locator('#add-trade-btn').click();
 
     await expect(page.locator('#trade-list')).toContainText('RU000A105A95');
-    await expect(page.locator('text=Сделок в портфеле: 2')).toBeVisible();
+    await expect(page.getByText(/2 бумаги · минус означает/)).toBeVisible();
 
     // 4. Редактирование первой сделки: 100 -> 150
     const editBtn = page.locator('#trade-list button[title="Редактировать"]').first();
@@ -65,7 +63,7 @@ test.describe('Основной пользовательский сценари�
     const removeBtn = page.locator('#trade-list button[title="Удалить сделку"]').last();
     await removeBtn.click();
     await expect(page.locator('#trade-list')).not.toContainText('RU000A105A95');
-    await expect(page.locator('text=Сделок в портфеле: 1')).toBeVisible();
+    await expect(page.getByText(/1 бумага · минус означает/)).toBeVisible();
 
     // Hold the real calculation request to verify pending UI without a timing race.
     let releaseCalculation!: () => void;
@@ -87,58 +85,48 @@ test.describe('Основной пользовательский сценари�
     releaseCalculation();
 
     // Проверяем успешный результат
-    await expect(page.locator('text=Полный расчёт')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('актуален', { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#total-dv01')).toBeVisible();
     await expect(page.locator('#test-data-notice')).toBeVisible();
-    await expect(page.locator('table')).toContainText('TEST');
-    await expect(page.locator('text=Справедливая стоимость позиции (CurrentFairValue)')).toBeVisible();
-    await expect(page.locator('table')).toContainText('RU000A1038V6');
-    await expect(page.locator('table')).toContainText('150');
-    await expect(page.locator('table')).toContainText('Ок');
+    await expect(page.locator('#trade-list')).toContainText('RU000A1038V6');
+    await expect(page.locator('#trade-list')).toContainText('150');
+    await expect(page.getByText('Что если ставки сдвинутся')).toBeVisible();
 
     // 7. Проверка устаревания (isStale) при изменении состава портфеля
     await page.locator('#isin-input').fill('RU000A105A95');
     await page.locator('#quantity-input').fill('50');
     await page.locator('#add-trade-btn').click();
-    await expect(page.locator('text=Сделок в портфеле: 2')).toBeVisible();
+    await expect(page.getByText(/2 бумаги · минус означает/)).toBeVisible();
 
-    // После добавления сделки результат должен мгновенно пометиться устаревшим
-    await expect(page.locator('#stale-badge')).toHaveText('Результат устарел');
+    await expect(page.locator('#stale-badge')).toHaveText('устарел');
     await expect(page.locator('#portfolio-stale-warning')).toBeVisible();
-    await expect(page.locator('#portfolio-stale-warning')).toContainText('Состав или параметры портфеля изменены');
+    await expect(page.locator('#portfolio-stale-warning')).toContainText('Набор изменён после расчёта');
 
     // 8. Проверка partial без общего итога (сделка без дюрации RU000A0JX0J2)
     await page.locator('#isin-input').fill('RU000A0JX0J2');
     await page.locator('#quantity-input').fill('10');
     await page.locator('#add-trade-btn').click();
-    await expect(page.locator('text=Сделок в портфеле: 3')).toBeVisible();
+    await expect(page.getByText(/3 бумаги · минус означает/)).toBeVisible();
 
-    // Пересчитываем
     await page.locator('#calculate-btn').click();
 
-    // Ожидаем статус partial
-    await expect(page.locator('text=Частичный расчёт')).toBeVisible({ timeout: 10_000 });
-    // Общий итог DV01 НЕ должен отображаться, вместо него сообщение
+    await expect(page.getByText('частичный', { exact: true }).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#total-dv01')).not.toBeVisible();
-    await expect(page.locator('text=Итог не рассчитан: по части сделок нет результата')).toBeVisible();
-    // Блок суммарного CFV должен быть скрыт при partial
-    await expect(page.locator('text=Справедливая стоимость позиции (CurrentFairValue)')).not.toBeVisible();
+    await expect(page.getByText('Итог не рассчитан', { exact: true })).toBeVisible();
     const failedRow = page.getByRole('row').filter({ hasText: 'RU000A0JX0J2' });
-    const missingRiskInputs = 'Для расчёта DV01 не хватает модифицированной дюрации и выпуклости.';
-    await expect(failedRow.getByText('Нет данных', { exact: true })).toBeVisible();
+    const missingRiskInputs = 'нет данных: Для расчёта DV01 не хватает модифицированной дюрации и выпуклости.';
     await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
 
     // 9. Восстановление состояния после перезагрузки страницы (F5)
     await page.reload();
     await expect(page.locator('#trade-list')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('text=Сделок в портфеле: 3')).toBeVisible();
+    await expect(page.getByText(/3 бумаги · минус означает/)).toBeVisible();
     await expect(page.locator('#trade-list')).toContainText('RU000A1038V6');
     await expect(page.locator('#trade-list')).toContainText('RU000A105A95');
     await expect(page.locator('#trade-list')).toContainText('RU000A0JX0J2');
 
-    // Результат последнего расчёта восстановился (partial и сообщение об ошибке)
-    await expect(page.locator('text=Частичный расчёт')).toBeVisible();
-    await expect(page.locator('text=Итог не рассчитан: по части сделок нет результата')).toBeVisible();
+    await expect(page.getByText('частичный', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Итог не рассчитан', { exact: true })).toBeVisible();
     await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
   });
 });

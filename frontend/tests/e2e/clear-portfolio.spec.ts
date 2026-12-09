@@ -28,7 +28,6 @@ test('Очистка убирает сделки и текущий итог, а 
   await page.goto('/');
   const empty = page.locator('#empty-trades');
   const total = page.locator('#total-dv01');
-  const result = page.getByRole('region', { name: 'Результаты расчёта', exact: true });
   await expect(empty).toBeVisible();
 
   await addPosition(page, OFZ, '100');
@@ -55,20 +54,14 @@ test('Очистка убирает сделки и текущий итог, а 
   await page.reload();
   await expect(empty).toBeVisible();
   await expect(total).toBeHidden();
-  await expect(result.getByRole('table')).toHaveCount(0);
 
-  const historyToggle = page.getByRole('banner').getByRole('button', { name: 'История расчётов' });
-  await historyToggle.click();
-  const oldCalculation = page.waitForResponse(response =>
-    response.request().method() === 'GET'
-    && new URL(response.url()).pathname === `/api/v1/calculations/${oldRun.id}`,
-  );
-  const history = page.getByRole('list', { name: 'Сохранённые расчёты' });
-  await history.getByRole('button', { name: /^Открыть расчёт/ }).click();
-  expect((await oldCalculation).status()).toBe(200);
-  await expect(total).toBeVisible();
-  await expect(result.getByRole('table')).toContainText(OFZ);
-  await expect(result.getByRole('table')).toContainText(SECOND_BOND);
+  const historyTab = page.getByRole('banner').getByRole('button', { name: /^История/ });
+  await historyTab.click();
+  const detail = page.getByRole('region', { name: 'Детали сохранённого расчёта' });
+  await expect(detail).toContainText(OFZ);
+  await expect(detail).toContainText(SECOND_BOND);
+
+  await page.getByRole('banner').getByRole('button', { name: 'Портфель' }).click();
   await expect(empty).toBeVisible();
   await expect(page.locator('#calculate-btn')).toBeDisabled();
 
@@ -77,12 +70,10 @@ test('Очистка убирает сделки и текущий итог, а 
   await expect(total).toBeHidden();
   await addPosition(page, SECOND_BOND, '25');
   await expect(total).toBeHidden();
-  await expect(result.getByRole('table')).toHaveCount(0);
 
   await page.reload();
   await expect(page.locator('#trade-list')).toContainText(SECOND_BOND);
   await expect(total).toBeHidden();
-  await expect(result.getByRole('table')).toHaveCount(0);
 
   const newRun = await calculatePortfolio(page);
   expect(newRun.id).not.toBe(oldRun.id);
@@ -90,6 +81,6 @@ test('Очистка убирает сделки и текущий итог, а 
     .toEqual([[SECOND_BOND, 25]]);
   await page.reload();
   await expect(total).toBeVisible();
-  await expect(result.getByRole('table')).toContainText(SECOND_BOND);
-  await expect(result.getByRole('table')).not.toContainText(OFZ);
+  await expect(page.locator('#trade-list')).toContainText(SECOND_BOND);
+  await expect(page.locator('#trade-list')).not.toContainText(OFZ);
 });

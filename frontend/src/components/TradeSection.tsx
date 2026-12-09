@@ -20,6 +20,8 @@ interface TradeSectionProps {
   onAddTrade: (isin: string, quantity: number) => Promise<void>;
   onRemoveTrade: (id: string) => Promise<void>;
   onUpdateTrade: (id: string, quantity: number) => Promise<void>;
+  onClearPortfolio: () => Promise<void>;
+  canClearPortfolio: boolean;
   mutating: boolean;
   mutError: string | null;
 }
@@ -32,6 +34,8 @@ export default function TradeSection({
   onAddTrade,
   onRemoveTrade,
   onUpdateTrade,
+  onClearPortfolio,
+  canClearPortfolio,
   mutating,
   mutError,
 }: TradeSectionProps) {
@@ -171,6 +175,17 @@ export default function TradeSection({
     }
   }
 
+  async function handleClearPortfolio() {
+    lookupVersion.current += 1;
+    setLoadingInstrument(false);
+    try {
+      await onClearPortfolio();
+      cancelEditing();
+    } catch {
+      // Ошибка очистки выводится через mutError
+    }
+  }
+
   // Max |DV01| for contribution bars
   const maxAbsDv01 = Math.max(
     ...(result?.results.map((r) => (r.metricValue ? Math.abs(Number(r.metricValue)) : 0)) ?? [0]),
@@ -199,6 +214,16 @@ export default function TradeSection({
               {trades.length === 1 ? 'бумага' : trades.length >= 2 && trades.length <= 4 ? 'бумаги' : 'бумаг'}
               {' · '}минус означает короткую позицию
             </span>
+            {canClearPortfolio && (
+              <button
+                type="button"
+                disabled={mutating}
+                onClick={() => void handleClearPortfolio()}
+                className="rounded-lg border border-[#1f2c44] px-2.5 py-1 text-[11.5px] text-slate-400 transition-colors hover:border-red-500/40 hover:text-red-300 cursor-pointer disabled:opacity-40"
+              >
+                Очистить портфель
+              </button>
+            )}
           </div>
 
           {/* Desktop inline add form */}
