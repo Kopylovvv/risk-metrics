@@ -10,16 +10,13 @@ interface ScenarioChartProps {
 const SAMPLE_BPS = [-100, -75, -50, -25, 0, 25, 50, 75, 100];
 
 export default function ScenarioChart({ result, selectedBp, compact = false }: ScenarioChartProps) {
-  const points = SAMPLE_BPS.map((bp) => {
-    const s = computePortfolioScenario(result, bp);
-    return {
-      bp,
-      total: s?.total ?? 0,
-      linear: s?.linear ?? 0,
-    };
+  const points = SAMPLE_BPS.flatMap((bp) => {
+    const scenario = computePortfolioScenario(result, bp);
+    return scenario ? [{ bp, total: scenario.total, linear: scenario.linear }] : [];
   });
 
   const selectedPoint = computePortfolioScenario(result, selectedBp);
+  if (!selectedPoint || points.length !== SAMPLE_BPS.length) return null;
   const allValues = points.flatMap((p) => [p.total, p.linear, 0]);
   const maxAbs = Math.max(...allValues.map((v) => Math.abs(v)), 1);
 
@@ -41,8 +38,8 @@ export default function ScenarioChart({ result, selectedBp, compact = false }: S
   const linearEnd = points[points.length - 1];
 
   const selX = toX(selectedBp);
-  const selY = toY(selectedPoint?.total ?? 0);
-  const dotPositive = (selectedPoint?.total ?? 0) >= 0;
+  const selY = toY(selectedPoint.total);
+  const dotPositive = selectedPoint.total >= 0;
 
   return (
     <div className="relative select-none">
@@ -93,34 +90,30 @@ export default function ScenarioChart({ result, selectedBp, compact = false }: S
         />
 
         {/* Vertical guide to active point */}
-        {selectedPoint && (
-          <>
-            <line
-              x1={selX}
-              y1={height / 2}
-              x2={selX}
-              y2={selY}
-              stroke={dotPositive ? '#10b981' : '#ef4444'}
-              strokeWidth="1"
-              strokeDasharray="2 2"
-              opacity="0.5"
-            />
-            <circle
-              cx={selX}
-              cy={selY}
-              r="5.5"
-              fill={dotPositive ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)'}
-            />
-            <circle
-              cx={selX}
-              cy={selY}
-              r="3"
-              fill={dotPositive ? '#34d399' : '#f87171'}
-              stroke="#060913"
-              strokeWidth="1"
-            />
-          </>
-        )}
+        <line
+          x1={selX}
+          y1={height / 2}
+          x2={selX}
+          y2={selY}
+          stroke={dotPositive ? '#10b981' : '#ef4444'}
+          strokeWidth="1"
+          strokeDasharray="2 2"
+          opacity="0.5"
+        />
+        <circle
+          cx={selX}
+          cy={selY}
+          r="5.5"
+          fill={dotPositive ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)'}
+        />
+        <circle
+          cx={selX}
+          cy={selY}
+          r="3"
+          fill={dotPositive ? '#34d399' : '#f87171'}
+          stroke="#060913"
+          strokeWidth="1"
+        />
 
         {/* Axis labels */}
         <text x={padX + 2} y={padY - 2} fill="#475569" fontSize="9.5" fontFamily="Inter, sans-serif">
@@ -137,7 +130,7 @@ export default function ScenarioChart({ result, selectedBp, compact = false }: S
           ставки
         </text>
 
-        {!compact && selectedPoint && (
+        {!compact && (
           <text
             x={Math.min(Math.max(selX, 55), width - 55)}
             y={Math.max(selY - 10, 12)}

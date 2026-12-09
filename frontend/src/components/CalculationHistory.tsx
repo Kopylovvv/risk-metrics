@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { getCalculation, getErrorMessage, listCalculations } from '@/api/client';
-import type { CalculationResult, CalculationSummary, Trade } from '@/types/api';
+import { useEffect, useRef, useState } from 'react';
+import { compareCalculationSources, getCalculation, getErrorMessage, listCalculations } from '@/api/client';
+import type { CalculationResult, CalculationSourceComparison, CalculationSummary, Trade } from '@/types/api';
 import {
   formatCalendarDate,
   formatCalculationTime,
@@ -14,7 +14,7 @@ interface CalculationHistoryProps {
   currentTrades: Trade[];
   latestCalculationId?: string | null;
   isStale: boolean;
-  onRestorePortfolio: (calc: CalculationResult, recalculateAfter: boolean) => Promise<void>;
+  onRestorePortfolio: (calc: CalculationResult) => Promise<void>;
   onTotalChange?: (total: number) => void;
   busy?: boolean;
 }
@@ -23,6 +23,68 @@ interface HistoryPage {
   items: CalculationSummary[];
   total: number;
   nextOffset: number;
+}
+
+type ComparisonState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'loaded'; data: CalculationSourceComparison };
+
+function formatMarketValue(value: string | null | undefined, digits: number, unit: string) {
+  return value == null ? '—' : `${formatNumber(Number(value), digits)} ${unit}`;
+}
+
+function SourceComparison({ data }: { data: CalculationSourceComparison }) {
+  return (
+    <section
+      aria-label="Сравнение с текущими данными"
+      className="space-y-2.5 rounded-xl border border-[#1a253a] bg-[#080d18] px-3.5 py-3 text-[12px]"
+    >
+      <div>
+        <h4 className="font-semibold text-slate-100">
+          Сравнение на {formatCalendarDate(data.comparedAsOf)}
+        </h4>
+        <p className="mt-1 text-slate-300">
+          DV01 портфеля: {formatMarketValue(data.savedTotal, 4, '₽')}
+          {' → '}{formatMarketValue(data.currentTotal, 4, '₽')}
+        </p>
+        {data.currentTotal === null && (
+          <p className="mt-1 text-slate-400">Для нового итога недостаточно данных.</p>
+        )}
+      </div>
+      <ul className="divide-y divide-[#162033]">
+        {data.rows.map((row) => {
+          const issue = row.currentDv01Error
+            ?? (row.currentOrigin !== 'db' ? row.currentError : null)
+            ?? (row.currentFxOrigin !== 'db' ? row.currentFxError : null);
+          return (
+            <li key={row.isin} className="flex flex-wrap gap-x-3 gap-y-1 py-2 text-slate-300">
+              <span className="font-semibold text-slate-100">{row.isin}</span>
+              <span>
+                Цена {formatMarketValue(row.saved?.pricePct, 4, '%')}
+                {' → '}{formatMarketValue(row.current?.pricePct, 4, '%')}
+                {row.current?.dataAsOf && <> · {formatCalendarDate(row.current.dataAsOf)}</>}
+              </span>
+              {(row.savedFx || row.currentFx || row.currentFxError) && (
+                <span>
+                  Курс {formatMarketValue(row.savedFx?.rateToRub, 6, '₽')}
+                  {' → '}{formatMarketValue(row.currentFx?.rateToRub, 6, '₽')}
+                  {row.currentFx?.rateDate && <> · {formatCalendarDate(row.currentFx.rateDate)}</>}
+                </span>
+              )}
+              {issue && <span className="w-full text-amber-300">{rowErrorText(issue).hint}</span>}
+              {row.currentOrigin === 'db' && (
+                <span className="w-full text-slate-400">Использована сохранённая котировка.</span>
+              )}
+              {row.currentFxOrigin === 'db' && (
+                <span className="w-full text-slate-400">Использован сохранённый курс.</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 const STATUS_BADGE: Record<
@@ -41,6 +103,11 @@ const STATUS_BADGE: Record<
     label: 'ошибка',
     className: 'border-red-500/30 bg-red-500/15 text-red-300',
   },
+};
+
+const QUOTE_SOURCE_LABELS: Record<string, string> = {
+  moex: 'Мосбиржа',
+  test: 'Демо-данные',
 };
 
 export default function CalculationHistory({
@@ -67,6 +134,11 @@ export default function CalculationHistory({
   // Confirm restore modal
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<ComparisonState | null>(null);
+  const comparisonRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => comparisonRequest.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,18 +199,41 @@ export default function CalculationHistory({
     };
   }, [selectedId]);
 
-  async function handleConfirmRestore(recalculateAfter: boolean) {
-    if (!selectedDetail || restoring) return;
+  async function handleConfirmRestore() {
+    if (!selectedDetail || selectedDetail.id !== selectedId || busy || restoring) return;
     setRestoring(true);
+    setRestoreError(null);
     try {
-      await onRestorePortfolio(selectedDetail, recalculateAfter);
+      await onRestorePortfolio(selectedDetail);
       setConfirmOpen(false);
+    } catch (cause) {
+      setRestoreError(getErrorMessage(cause));
     } finally {
       setRestoring(false);
     }
   }
 
+  async function handleCompare() {
+    if (!selectedDetail || selectedDetail.id !== selectedId) return;
+    comparisonRequest.current?.abort();
+    const controller = new AbortController();
+    comparisonRequest.current = controller;
+    setComparison({ status: 'loading' });
+    try {
+      const data = await compareCalculationSources(selectedDetail.id, controller.signal);
+      if (!controller.signal.aborted) setComparison({ status: 'loaded', data });
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setComparison({ status: 'error', message: getErrorMessage(cause) });
+      }
+    }
+  }
+
   function selectCalculation(id: string) {
+    if (id !== selectedId) {
+      comparisonRequest.current?.abort();
+      setComparison(null);
+    }
     setSelectedId(id);
     setMobileShowDetail(true);
   }
@@ -383,6 +478,7 @@ export default function CalculationHistory({
                     const err = isFailed ? rowErrorText(row.errorCode, row.missingMarketFields) : null;
                     const dv01 = row.metricValue ? Number(row.metricValue) : null;
                     const cfv = row.currentFairValue ? Number(row.currentFairValue) : null;
+                    const quoteSource = row.provider && (QUOTE_SOURCE_LABELS[row.provider] ?? row.provider);
 
                     return (
                       <tr key={row.tradeId ?? idx}>
@@ -395,10 +491,27 @@ export default function CalculationHistory({
                               </span>
                             )}
                           </div>
-                          {row.provider && (
+                          {(row.pricePctUsed !== null || row.dataAsOf || quoteSource) && (
                             <span className="block text-[11px] text-slate-500 mt-0.5">
-                              {row.provider === 'moex' ? 'Мосбиржа' : row.provider}{' '}
-                              {row.dataAsOf ? formatCalendarDate(row.dataAsOf).slice(0, 5) : ''}
+                              {row.pricePctUsed !== null && <>Цена {formatMarketValue(row.pricePctUsed, 4, '%')}</>}
+                              {row.pricePctUsed !== null && (row.dataAsOf || quoteSource) ? ' · ' : ''}
+                              {row.dataAsOf && (
+                                <>
+                                  {quoteSource ?? 'Торги'}{' '}
+                                  <time dateTime={row.dataAsOf}>{formatCalendarDate(row.dataAsOf)}</time>
+                                </>
+                              )}
+                              {quoteSource && !row.dataAsOf && quoteSource}
+                              {row.marketDataFallback && ' · из сохранённых данных'}
+                            </span>
+                          )}
+                          {row.fxRateUsed !== null && row.fxRateDate && (
+                            <span className="block text-[11px] text-slate-500 mt-0.5">
+                              {row.fxSource === 'cbr' ? 'Курс ЦБ' : 'Курс'}{' '}
+                              {formatMarketValue(row.fxRateUsed, 6, '₽')}
+                              {row.currency ? ` за 1 ${row.currency}` : ''}
+                              {' · '}<time dateTime={row.fxRateDate}>{formatCalendarDate(row.fxRateDate)}</time>
+                              {row.fxRateFallback && ' · из сохранённых данных'}
                             </span>
                           )}
                           {err && (
@@ -493,11 +606,8 @@ export default function CalculationHistory({
                   type="button"
                   disabled={busy || restoring}
                   onClick={() => {
-                    if (currentTrades.length === 0) {
-                      void handleConfirmRestore(false);
-                    } else {
-                      setConfirmOpen(true);
-                    }
+                    setRestoreError(null);
+                    setConfirmOpen(true);
                   }}
                   className="rounded-xl bg-[#2f6bff] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#477eff] transition-colors cursor-pointer disabled:opacity-50"
                 >
@@ -505,8 +615,8 @@ export default function CalculationHistory({
                 </button>
                 <button
                   type="button"
-                  disabled={busy || restoring}
-                  onClick={() => void handleConfirmRestore(true)}
+                  disabled={busy || restoring || comparison?.status === 'loading'}
+                  onClick={() => void handleCompare()}
                   className="rounded-xl border border-[#24324d] bg-[#101727] px-4 py-2 text-[13px] font-medium text-slate-200 hover:bg-[#172238] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Сравнить с данными сегодня
@@ -517,6 +627,15 @@ export default function CalculationHistory({
                   ? 'Портфель сейчас пуст, заменять нечего'
                   : 'Текущий портфель заменится составом этого расчёта, сам расчёт останется в истории'}
               </p>
+              {comparison?.status === 'loading' && (
+                <p role="status" className="text-[12px] text-slate-400">Сверяем данные источников…</p>
+              )}
+              {comparison?.status === 'error' && (
+                <p role="alert" className="text-[12px] text-red-300">
+                  Не удалось сравнить данные. {comparison.message}
+                </p>
+              )}
+              {comparison?.status === 'loaded' && <SourceComparison data={comparison.data} />}
             </div>
           </div>
         ) : (
@@ -542,7 +661,10 @@ export default function CalculationHistory({
                 Взять расчёт {selectedTime} за основу?
               </h3>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-slate-400">
-                Текущий портфель заменится составом этого расчёта. Сам расчёт и вся история останутся без изменений.
+                {currentTrades.length === 0
+                  ? 'Позиции этого расчёта будут добавлены в пустой портфель.'
+                  : 'Текущий портфель заменится составом этого расчёта.'}
+                {' '}Сам расчёт и вся история сохранятся.
               </p>
             </div>
 
@@ -578,10 +700,11 @@ export default function CalculationHistory({
             </div>
 
             <div className="space-y-2">
+              {restoreError && <p role="alert" className="text-[12px] text-red-300">{restoreError}</p>}
               <button
                 type="button"
-                disabled={restoring}
-                onClick={() => void handleConfirmRestore(false)}
+                disabled={busy || restoring}
+                onClick={() => void handleConfirmRestore()}
                 className="w-full rounded-xl bg-[#2f6bff] py-2.5 text-[13px] font-semibold text-white hover:bg-[#477eff] transition-colors cursor-pointer disabled:opacity-50"
               >
                 {restoring ? 'Обновляем портфель…' : 'Заменить портфель'}

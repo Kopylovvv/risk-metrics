@@ -6,6 +6,7 @@ import type {
   InstrumentSearchItem,
   CalculationHistoryPage,
   CalculationResult,
+  CalculationSourceComparison,
   ApiError,
 } from '@/types/api';
 import {
@@ -20,6 +21,8 @@ import {
   mockRunCalculation,
   mockGetCalculation,
   mockListCalculations,
+  mockCompareCalculationSources,
+  mockRestorePortfolio,
 } from '@/mocks/data';
 
 const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -293,6 +296,32 @@ export async function getCalculation(calculationId: string): Promise<Calculation
   }
   const { data } = await api.get<CalculationResult>(
     `/v1/calculations/${calculationId}`,
+  );
+  return data;
+}
+
+export async function compareCalculationSources(
+  calculationId: string,
+  signal?: AbortSignal,
+): Promise<CalculationSourceComparison> {
+  if (USE_MOCKS) return mockCompareCalculationSources(calculationId);
+  const { data } = await api.get<CalculationSourceComparison>(
+    `/v1/calculations/${calculationId}/source-diff`,
+    { signal, timeout: 120_000 },
+  );
+  return data;
+}
+
+export async function restorePortfolio(
+  calculationId: string,
+  expectedRevision: number,
+): Promise<Workspace> {
+  if (USE_MOCKS) return mockRestorePortfolio(calculationId, expectedRevision);
+  if (!workspaceId) throw new Error('Сессия не открыта');
+  const { data } = await api.post<Workspace>(
+    `/v1/workspaces/${workspaceId}/restore`,
+    { calculationId, expectedRevision },
+    { headers: mutHeaders() },
   );
   return data;
 }

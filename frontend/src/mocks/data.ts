@@ -6,6 +6,7 @@ import type {
   WorkspaceCreated,
   CalculationResult,
   CalculationHistoryPage,
+  CalculationSourceComparison,
   CalculationRow,
 } from '../types/api';
 import { generateId, validateQuantity } from '../utils/helpers.ts';
@@ -414,6 +415,54 @@ export async function mockGetCalculation(calcId: string): Promise<CalculationRes
     throw error;
   }
   return found;
+}
+
+export async function mockCompareCalculationSources(
+  calcId: string,
+): Promise<CalculationSourceComparison> {
+  const calculation = await mockGetCalculation(calcId);
+  const positions = new Map(calculation.results.map((row) => [row.isin, row]));
+  return {
+    comparedAsOf: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date()),
+    savedTotal: calculation.totalValue,
+    currentTotal: calculation.totalValue,
+    rows: [...positions.values()].map((row) => {
+      const saved = row.dataAsOf ? { dataAsOf: row.dataAsOf, pricePct: row.pricePctUsed } : null;
+      const savedFx = row.fxRateDate && row.fxRateUsed !== null
+        ? { rateDate: row.fxRateDate, rateToRub: row.fxRateUsed }
+        : null;
+      return {
+        isin: row.isin,
+        saved,
+        current: saved,
+        currentOrigin: saved ? 'source' : null,
+        currentError: saved ? null : row.errorCode,
+        savedFx,
+        currentFx: savedFx,
+        currentFxOrigin: savedFx ? 'source' : null,
+        currentFxError: null,
+        currentDv01Error: row.errorCode,
+      };
+    }),
+  };
+}
+
+export async function mockRestorePortfolio(calcId: string, expectedRevision: number): Promise<Workspace> {
+  const saved = await mockGetCalculation(calcId);
+  if (expectedRevision !== mockRevision) {
+    throw new Error('Конфликт ревизий: набор уже изменён');
+  }
+  const now = new Date().toISOString();
+  mockTrades = saved.results.map(({ isin, quantity }) => ({
+    id: generateId(),
+    isin,
+    quantity,
+    instrument: findMockInstrument(isin),
+    createdAt: now,
+    updatedAt: now,
+  }));
+  mockRevision += 1;
+  return mockGetWorkspace();
 }
 
 export function mockListCalculations(offset: number, limit: number): CalculationHistoryPage {

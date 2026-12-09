@@ -199,7 +199,8 @@ export default function TradeSection({
   const totalDv01 = result?.totalValue ? Number(result.totalValue) : null;
 
   function findRowForTrade(trade: Trade): CalculationRow | undefined {
-    return result?.results.find((r) => r.tradeId === trade.id || r.isin === trade.isin);
+    // У удалённых сделок tradeId в истории сбрасывается, а новый ID получает отдельный результат.
+    return result?.results.find((r) => r.tradeId === trade.id && r.isin === trade.isin);
   }
 
   return (

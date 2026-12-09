@@ -14,6 +14,7 @@ const EUR_BOND = {
 };
 
 test('Валюты фильтруют текстовый поиск, но сами не запускают подсказки', async ({ page }) => {
+  await page.clock.install();
   const searchRequests: Array<{ q: string; currencies: string[] }> = [];
   await page.route(url => url.pathname === '/api/v1/instruments', (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -42,26 +43,30 @@ test('Валюты фильтруют текстовый поиск, но сам
 
   await eur.click();
   await expect(eur).toHaveAttribute('aria-pressed', 'true');
-  await expect(list).toBeHidden();
-  expect(searchRequests).toEqual([]);
-
-  await rub.click();
+  await rub.press('Space');
   await expect(rub).toHaveAttribute('aria-pressed', 'true');
   await expect(list).toBeHidden();
+  await expect(field).toHaveAttribute('aria-busy', 'false');
+  await page.clock.runFor(250);
   expect(searchRequests).toEqual([]);
 
   await field.fill('ГазКЗ');
   await expect(list.getByRole('option')).toHaveCount(2);
   expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR', 'RUB'] });
 
+  const searchCount = searchRequests.length;
   await eur.click();
+  await expect(list).toBeHidden();
+  await expect(field).toHaveAttribute('aria-busy', 'false');
   await rub.click();
   await expect(filter.getByRole('button', { pressed: false })).toHaveCount(4);
   await expect(filter.getByText('Валюты: Все', { exact: true })).toBeVisible();
-  await expect(list.getByRole('option')).toHaveCount(2);
 
   await eur.click();
-  await field.focus();
+  await page.clock.runFor(250);
+  expect(searchRequests).toHaveLength(searchCount);
+  await expect(list).toBeHidden();
+  await field.click();
   await expect(list.getByRole('option')).toHaveCount(1);
   await expect(list.getByRole('option')).toContainText(EUR_BOND.isin);
   expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR'] });
@@ -76,12 +81,16 @@ test('Валюты фильтруют текстовый поиск, но сам
 });
 
 test('Ответ по прежнему запросу не заменяет свежий список, при сбое работает ручной ввод', async ({ page }) => {
+  const clockStart = Date.UTC(2026, 11, 9, 12);
+  await page.clock.install({ time: clockStart });
+  const requestedQueries: string[] = [];
   let releaseOldResponse!: () => void;
   let markOldResponseHandled!: () => void;
   const oldResponseGate = new Promise<void>(resolve => { releaseOldResponse = resolve; });
   const oldResponseHandled = new Promise<void>(resolve => { markOldResponseHandled = resolve; });
   await page.route(url => url.pathname === '/api/v1/instruments', async (route) => {
     const q = new URL(route.request().url()).searchParams.get('q');
+    requestedQueries.push(q ?? '');
     if (q === 'старый') {
       await oldResponseGate;
       await route.fulfill({ json: { items: [EUR_BOND], total: 1 } }).catch(() => undefined);
@@ -98,17 +107,36 @@ test('Ответ по прежнему запросу не заменяет св
 
   const field = page.getByRole('combobox', { name: 'Название или ISIN' });
   const list = page.getByRole('listbox', { name: 'Найденные облигации' });
+  await expect(field).toBeVisible();
+  await page.clock.pauseAt(clockStart + 60_000);
+  const rub = page.getByRole('group', { name: 'Валюта облигации' }).getByRole('button', { name: /RUB/ });
+
+  await field.fill('отложенный');
+  await expect(field).toHaveAttribute('aria-busy', 'true');
+  await rub.press('Space');
+  await page.clock.runFor(250);
+  await expect(list).toBeHidden();
+  expect(requestedQueries).toEqual([]);
+
   const oldRequest = page.waitForRequest(request =>
     new URL(request.url()).searchParams.get('q') === 'старый',
   );
   await field.fill('старый');
+  await page.clock.runFor(250);
   await oldRequest;
   try {
+    await rub.press('Space');
+    await expect(field).toHaveAttribute('aria-busy', 'false');
+    await expect(list).toBeHidden();
+    await page.clock.runFor(250);
+    expect(requestedQueries).toEqual(['старый']);
     await field.fill('26238');
+    await page.clock.runFor(250);
     await expect(list.getByRole('option')).toContainText(OFZ.isin);
     releaseOldResponse();
     await oldResponseHandled;
     await expect(list.getByRole('option')).toContainText(OFZ.isin);
+    await page.clock.resume();
     await list.getByRole('option').click();
     await expect(field).toHaveValue(OFZ.isin);
   } finally {

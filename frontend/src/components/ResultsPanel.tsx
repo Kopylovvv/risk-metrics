@@ -7,6 +7,7 @@ import {
 } from '@/utils/helpers';
 import {
   SCENARIO_BPS,
+  SCENARIO_UNAVAILABLE_TEXT,
   computePortfolioScenario,
   currencySymbol,
   formatSignedCurrency,
@@ -72,7 +73,7 @@ export default function ResultsPanel({
     if (!result) return 0;
     let count = failedCount;
     for (const t of trades) {
-      const r = result.results.find((row) => row.tradeId === t.id || row.isin === t.isin);
+      const r = result.results.find((row) => row.tradeId === t.id && row.isin === t.isin);
       if (!r || r.quantity !== t.quantity || (r.status === 'success' && fallbackNote(r) !== null)) {
         if (!r || r.status !== 'failed') count += 1;
       }
@@ -81,6 +82,7 @@ export default function ResultsPanel({
   })();
 
   const scenario = computePortfolioScenario(result, selectedBp);
+  const scenarioUnavailable = result !== null && scenario === null;
   const sym = currencySymbol(result?.currency);
 
   const heroClass = loading
@@ -307,6 +309,11 @@ export default function ResultsPanel({
                   <span className="text-slate-300 font-medium">сценарии ›</span>
                 </button>
               )}
+              {scenarioUnavailable && (
+                <p className="border-t border-[#162033] pt-3 text-[12px] text-slate-400 md:hidden">
+                  {SCENARIO_UNAVAILABLE_TEXT}
+                </p>
+              )}
             </div>
           </div>
 
@@ -320,27 +327,30 @@ export default function ResultsPanel({
                 <span className="text-[11px] text-slate-500">оценка по D и C</span>
               </div>
 
-              {/* Segmented BP selector */}
-              <div className="inline-flex items-center rounded-xl border border-[#1a2336] bg-[#080d18] p-1 gap-0.5">
-                {SCENARIO_BPS.map((bp) => {
-                  const active = bp === selectedBp;
-                  return (
-                    <button
-                      key={bp}
-                      type="button"
-                      onClick={() => setSelectedBp(bp)}
-                      className={`rounded-lg px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#2f6bff] text-white shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-[#11192c]'
-                      }`}
-                    >
-                      {bp > 0 ? `+${bp}` : bp}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-1.5 text-[11px] text-slate-500">базисных пунктов</p>
+              {!scenarioUnavailable && (
+                <>
+                  <div className="inline-flex items-center rounded-xl border border-[#1a2336] bg-[#080d18] p-1 gap-0.5">
+                    {SCENARIO_BPS.map((bp) => {
+                      const active = bp === selectedBp;
+                      return (
+                        <button
+                          key={bp}
+                          type="button"
+                          onClick={() => setSelectedBp(bp)}
+                          className={`rounded-lg px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#2f6bff] text-white shadow-sm'
+                              : 'text-slate-400 hover:text-slate-200 hover:bg-[#11192c]'
+                          }`}
+                        >
+                          {bp > 0 ? `+${bp}` : bp}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500">базисных пунктов</p>
+                </>
+              )}
 
               {result && scenario ? (
                 <div className="mt-3">
@@ -379,7 +389,7 @@ export default function ResultsPanel({
                 </div>
               ) : (
                 <div className="mt-6 text-[12px] text-slate-500">
-                  Сценарии появятся после расчёта портфеля
+                  {scenarioUnavailable ? SCENARIO_UNAVAILABLE_TEXT : 'Сценарии появятся после расчёта портфеля'}
                 </div>
               )}
             </div>

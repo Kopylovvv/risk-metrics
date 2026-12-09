@@ -15,6 +15,7 @@ import {
   clearTrades,
   runCalculation,
   getCalculation,
+  restorePortfolio,
   listCalculations,
   getErrorMessage,
   extractApiError,
@@ -207,14 +208,13 @@ export default function App() {
     }
   }
 
-  async function handleCalculate(overrideRevision?: number) {
-    const rev = overrideRevision ?? revision;
-    if ((overrideRevision === undefined && trades.length === 0) || busy) return;
+  async function handleCalculate() {
+    if (trades.length === 0 || busy) return;
 
     setCalculating(true);
     setCalcError(null);
     try {
-      const result = await runCalculation(rev);
+      const result = await runCalculation(revision);
       setCalcResult(result);
       setWorkspace((current) => current && { ...current, lastCalculationId: result.id });
       if (workspace) {
@@ -245,34 +245,23 @@ export default function App() {
     }
   }
 
-  async function handleRestorePortfolio(calc: CalculationResult, recalculateAfter: boolean) {
-    if (!workspace) return;
+  async function handleRestorePortfolio(calc: CalculationResult) {
+    if (!workspace || busy) return;
     setMutating(true);
     setMutError(null);
     try {
-      let currentWs = await getWorkspace();
-
-      // Remove existing trades
-      for (const t of currentWs.trades) {
-        currentWs = await deleteTrade(t.id, currentWs.revision);
-      }
-
-      // Add trades from saved calculation
-      for (const row of calc.results) {
-        currentWs = await addTrade(row.isin, row.quantity, currentWs.revision);
-      }
-
-      applyWorkspace(currentWs);
+      applyWorkspace(await restorePortfolio(calc.id, revision));
+      setSelectedInstrument(null);
+      setCalcResult(calc);
+      setCalcError(null);
       setActiveTab('portfolio');
-
-      if (recalculateAfter && currentWs.trades.length > 0) {
-        setMutating(false);
-        await handleCalculate(currentWs.revision);
-      } else {
-        setCalcResult(calc);
-      }
     } catch (err) {
-      setMutError(getErrorMessage(err));
+      const apiErr = extractApiError(err);
+      if (apiErr?.code === 'REVISION_CONFLICT') {
+        await handleConflict(apiErr.message);
+        throw new Error('Портфель изменился. Проверьте обновлённый состав и подтвердите ещё раз.');
+      }
+      throw err;
     } finally {
       setMutating(false);
     }

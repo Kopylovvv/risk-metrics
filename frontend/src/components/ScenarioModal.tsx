@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { CalculationResult, Trade } from '@/types/api';
 import {
   SCENARIO_BPS,
+  SCENARIO_UNAVAILABLE_TEXT,
   computePortfolioScenario,
   formatSignedCurrency,
 } from '@/utils/scenarios';
@@ -36,10 +37,10 @@ export default function ScenarioModal({
   if (!open) return null;
 
   const scenario = computePortfolioScenario(result, selectedBp);
-  const allConvexity = SCENARIO_BPS.map((bp) => ({
-    bp,
-    conv: computePortfolioScenario(result, bp)?.convexity ?? 0,
-  }));
+  const allConvexity = scenario ? SCENARIO_BPS.flatMap((bp) => {
+    const point = computePortfolioScenario(result, bp);
+    return point ? [{ bp, conv: point.convexity }] : [];
+  }) : [];
   const maxConv = Math.max(...allConvexity.map((c) => Math.abs(c.conv)), 1);
 
   return (
@@ -62,35 +63,35 @@ export default function ScenarioModal({
             </svg>
             <span>Сценарии ставок</span>
           </button>
-          <span className="text-[11px] text-slate-400">оценка по D и C</span>
+          {scenario && <span className="text-[11px] text-slate-400">оценка по D и C</span>}
         </div>
 
         <div className="flex-1 space-y-4 p-4">
-          <div>
-            <p className="mb-2 text-[12px] text-slate-400">Если ставки сдвинутся на</p>
-            <div className="grid grid-cols-6 gap-1 rounded-xl border border-[#1a2336] bg-[#080d18] p-1">
-              {SCENARIO_BPS.map((bp) => {
-                const active = bp === selectedBp;
-                return (
-                  <button
-                    key={bp}
-                    type="button"
-                    onClick={() => onSelectBp(bp)}
-                    className={`rounded-lg py-1.5 text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#2f6bff] text-white shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {bp > 0 ? `+${bp}` : bp}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {scenario && (
+          {scenario ? (
             <>
+              <div>
+                <p className="mb-2 text-[12px] text-slate-400">Если ставки сдвинутся на</p>
+                <div className="grid grid-cols-6 gap-1 rounded-xl border border-[#1a2336] bg-[#080d18] p-1">
+                  {SCENARIO_BPS.map((bp) => {
+                    const active = bp === selectedBp;
+                    return (
+                      <button
+                        key={bp}
+                        type="button"
+                        onClick={() => onSelectBp(bp)}
+                        className={`rounded-lg py-1.5 text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2f6bff] text-white shadow-sm'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {bp > 0 ? `+${bp}` : bp}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <div
                   className={`text-3xl font-bold tracking-tight tabular-nums ${
@@ -159,11 +160,12 @@ export default function ScenarioModal({
 
               {/* Per-position impact */}
               <div className="rounded-xl border border-[#162033] bg-[#080d18] divide-y divide-[#131b2b]">
-                {scenario.rows.map((r) => {
-                  const trade = trades.find((t) => t.isin === r.isin);
+                {scenario.rows.map((r, index) => {
+                  const trade = trades.find((t) => t.id === r.tradeId && t.isin === r.isin)
+                    ?? trades.find((t) => t.isin === r.isin);
                   const name = trade?.instrument?.name || r.isin;
                   return (
-                    <div key={r.tradeId ?? r.isin} className="flex items-center justify-between px-3.5 py-2.5 text-[13px]">
+                    <div key={r.tradeId ?? `${r.isin}-${index}`} className="flex items-center justify-between px-3.5 py-2.5 text-[13px]">
                       <span className="font-medium text-slate-200 truncate pr-3">{name}</span>
                       <span
                         className={`font-semibold tabular-nums shrink-0 ${
@@ -180,6 +182,8 @@ export default function ScenarioModal({
                 Оценка по дюрации и выпуклости, для больших сдвигов приближённая
               </p>
             </>
+          ) : (
+            <p className="text-[12px] text-slate-400">{SCENARIO_UNAVAILABLE_TEXT}</p>
           )}
         </div>
       </div>

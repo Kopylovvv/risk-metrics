@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { formatSignedNumber, SCENARIO_UNAVAILABLE_TEXT } from '../../src/utils/scenarios.ts';
 
 test.describe('Основной пользовательский сценарий (E2E)', () => {
   test('Ошибочный ISIN отменяет отображение старого ответа справочника', async ({ page }) => {
@@ -91,6 +92,8 @@ test.describe('Основной пользовательский сценари�
     await expect(page.locator('#trade-list')).toContainText('RU000A1038V6');
     await expect(page.locator('#trade-list')).toContainText('150');
     await expect(page.getByText('Что если ставки сдвинутся')).toBeVisible();
+    const scenarioChart = page.getByRole('img', { name: 'График зависимости изменения стоимости от сдвига ставок' });
+    await expect(scenarioChart).toBeVisible();
 
     // 7. Проверка устаревания (isStale) при изменении состава портфеля
     await page.locator('#isin-input').fill('RU000A105A95');
@@ -113,6 +116,9 @@ test.describe('Основной пользовательский сценари�
     await expect(page.getByText('частичный', { exact: true }).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#total-dv01')).not.toBeVisible();
     await expect(page.getByText('Итог не рассчитан', { exact: true })).toBeVisible();
+    const scenarioUnavailable = page.getByText(SCENARIO_UNAVAILABLE_TEXT, { exact: true }).filter({ visible: true });
+    await expect(scenarioUnavailable).toBeVisible();
+    await expect(scenarioChart).toHaveCount(0);
     const failedRow = page.getByRole('row').filter({ hasText: 'RU000A0JX0J2' });
     const missingRiskInputs = 'нет данных: Для расчёта DV01 не хватает модифицированной дюрации и выпуклости.';
     await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
@@ -128,5 +134,51 @@ test.describe('Основной пользовательский сценари�
     await expect(page.getByText('частичный', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Итог не рассчитан', { exact: true })).toBeVisible();
     await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(scenarioUnavailable).toBeVisible();
+    await expect(page.getByRole('button', { name: /сценарии ›/i })).toHaveCount(0);
+    await expect(scenarioChart).toHaveCount(0);
+  });
+
+  test('Одинаковые ISIN показывают отдельные результаты, удалённая сделка не наследуется', async ({ page }) => {
+    const isin = 'RU000A1038V6';
+    await page.goto('/');
+    const rows = page.locator('#trade-list tbody tr');
+    const buy = rows.filter({ has: page.getByRole('cell', { name: '100', exact: true }) });
+    const sell = rows.filter({ has: page.getByRole('cell', { name: '−10', exact: true }) });
+
+    for (const quantity of ['100', '-10']) {
+      await page.locator('#isin-input').fill(isin);
+      await page.locator('#quantity-input').fill(quantity);
+      await page.locator('#add-trade-btn').click();
+      await expect(quantity === '100' ? buy : sell).toBeVisible();
+    }
+
+    const completed = page.waitForResponse(response => response.request().method() === 'POST'
+      && /\/api\/v1\/workspaces\/[^/]+\/calculations$/.test(response.url()));
+    await page.locator('#calculate-btn').click();
+    const run = await (await completed).json();
+    expect(run.status).toBe('success');
+    const bought = run.results.find((row: { quantity: number }) => row.quantity === 100);
+    const sold = run.results.find((row: { quantity: number }) => row.quantity === -10);
+    expect(bought.trade_id).not.toBe(sold.trade_id);
+    expect(Number(bought.metric_value)).toBeLessThan(0);
+    expect(Number(sold.metric_value)).toBeGreaterThan(0);
+    await expect(buy.getByRole('cell').nth(7)).toHaveText(formatSignedNumber(Number(bought.metric_value), 4));
+    await expect(sell.getByRole('cell').nth(7)).toHaveText(formatSignedNumber(Number(sold.metric_value), 4));
+
+    await buy.getByRole('button', { name: 'Удалить сделку' }).click();
+    await expect(buy).toHaveCount(0);
+    await page.locator('#isin-input').fill(isin);
+    await page.locator('#quantity-input').fill('100');
+    await page.locator('#add-trade-btn').click();
+    await expect(buy).toContainText('добавлена после расчёта');
+    await expect(buy.getByRole('cell').nth(7)).toHaveText('—');
+
+    await page.reload();
+    await expect(buy).toContainText('добавлена после расчёта');
+    await expect(buy.getByRole('cell').nth(7)).toHaveText('—');
+    await expect(sell.getByRole('cell').nth(7)).toHaveText(formatSignedNumber(Number(sold.metric_value), 4));
   });
 });

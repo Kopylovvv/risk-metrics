@@ -29,6 +29,8 @@ interface SearchResult {
   failed: boolean;
 }
 
+type SearchPanel = 'closed' | 'filters' | 'search';
+
 export default function InstrumentSearch({
   value,
   selected,
@@ -41,15 +43,15 @@ export default function InstrumentSearch({
   onSelect,
 }: InstrumentSearchProps) {
   const [currencies, setCurrencies] = useState<string[]>([]);
-  const [open, setOpen] = useState(false);
+  const [panel, setPanel] = useState<SearchPanel>('closed');
   const [activeIndex, setActiveIndex] = useState(-1);
   const [result, setResult] = useState<SearchResult | null>(null);
   const options = useRef<HTMLUListElement>(null);
 
   const query = value.trim().replace(/\s+/g, ' ');
   const canSearch = query.length >= 2;
-  const showDropdown = open && !disabled;
-  const showResults = open && !disabled && canSearch;
+  const showDropdown = panel !== 'closed' && !disabled;
+  const showResults = panel === 'search' && !disabled && canSearch;
   const current = result?.query === query && result.currencies === currencies ? result : null;
   const items = showResults ? current?.items ?? [] : [];
   const activeOption = items[activeIndex];
@@ -76,13 +78,13 @@ export default function InstrumentSearch({
     };
   }, [currencies, query, showResults]);
 
-  function show() {
-    setOpen(true);
+  function openSearch() {
+    setPanel('search');
     setActiveIndex(-1);
   }
 
   function close() {
-    setOpen(false);
+    setPanel('closed');
     setActiveIndex(-1);
   }
 
@@ -92,7 +94,8 @@ export default function InstrumentSearch({
         ? selectedCodes.filter((item) => item !== code)
         : [...selectedCodes, code],
     );
-    show();
+    setPanel('filters');
+    setActiveIndex(-1);
   }
 
   function choose(item: InstrumentSearchItem) {
@@ -101,7 +104,7 @@ export default function InstrumentSearch({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Escape' && open) {
+    if (event.key === 'Escape' && panel !== 'closed') {
       event.preventDefault();
       close();
       return;
@@ -117,7 +120,7 @@ export default function InstrumentSearch({
     if (direction === 0 || !canSearch) return;
     event.preventDefault();
     if (!showResults) {
-      show();
+      openSearch();
       return;
     }
     if (items.length === 0) return;
@@ -162,10 +165,10 @@ export default function InstrumentSearch({
           type="text"
           maxLength={64}
           value={value}
-          onFocus={show}
-          onClick={show}
+          onFocus={openSearch}
+          onClick={openSearch}
           onChange={(event) => {
-            show();
+            openSearch();
             onChange(event.target.value);
           }}
           onKeyDown={handleKeyDown}
@@ -190,11 +193,9 @@ export default function InstrumentSearch({
       {(showDropdown || !compact) && (
         <div
           className={
-            compact && open
+            compact
               ? 'absolute left-0 top-full z-30 mt-1.5 w-80 overflow-hidden rounded-xl border border-[#22304a] bg-[#0c1220] shadow-2xl shadow-black/70'
-              : compact
-                ? 'hidden'
-                : 'mt-2'
+              : 'mt-2'
           }
         >
           {/* Currency filter */}

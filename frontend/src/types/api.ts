@@ -106,6 +106,27 @@ export interface CalculationHistoryPage {
   total: number;
 }
 
+type ComparedQuote = { dataAsOf: string; pricePct: string | null };
+type ComparedRate = { rateDate: string; rateToRub: string };
+
+export interface CalculationSourceComparison {
+  comparedAsOf: string;
+  savedTotal: string | null;
+  currentTotal: string | null;
+  rows: {
+    isin: string;
+    saved: ComparedQuote | null;
+    current: ComparedQuote | null;
+    currentOrigin: 'source' | 'db' | null;
+    currentError: string | null;
+    savedFx: ComparedRate | null;
+    currentFx: ComparedRate | null;
+    currentFxOrigin: 'source' | 'db' | null;
+    currentFxError: string | null;
+    currentDv01Error: string | null;
+  }[];
+}
+
 export interface ApiErrorDetail {
   field: string | null;
   message: string;

@@ -1,6 +1,7 @@
 import type { CalculationResult, CalculationRow } from '@/types/api';
 
 export const SCENARIO_BPS = [-100, -50, -10, 10, 50, 100] as const;
+export const SCENARIO_UNAVAILABLE_TEXT = 'Для сценариев нужен полный расчёт по всем позициям.';
 export type ScenarioBp = (typeof SCENARIO_BPS)[number];
 
 export interface RowScenarioImpact {
@@ -61,7 +62,7 @@ export function computePortfolioScenario(
   result: CalculationResult | null,
   bp: number,
 ): PortfolioScenario | null {
-  if (!result) return null;
+  if (!result || result.status !== 'success') return null;
 
   const rows: RowScenarioImpact[] = [];
   let total = 0;
@@ -71,7 +72,7 @@ export function computePortfolioScenario(
 
   for (const row of result.results) {
     const impact = computeRowImpact(row, bp);
-    if (!impact) continue;
+    if (!impact) return null;
     rows.push(impact);
     total += impact.total;
     linear += impact.linear;
