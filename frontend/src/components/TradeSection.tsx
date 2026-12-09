@@ -1,7 +1,8 @@
 import { useState, useRef } from 'react';
-import type { Trade, Instrument } from '@/types/api';
+import type { Trade, Instrument, InstrumentSearchItem } from '@/types/api';
 import { fetchInstrument, getErrorMessage, extractApiError } from '@/api/client';
 import { validateIsin, validateQuantity, formatNumber } from '@/utils/helpers';
+import InstrumentSearch from '@/components/InstrumentSearch';
 
 interface TradeSectionProps {
   trades: Trade[];
@@ -33,7 +34,7 @@ export default function TradeSection({
   const [isin, setIsin] = useState('');
   const [quantity, setQuantity] = useState('');
 
-  const [_currentInstrument, setCurrentInstrument] = useState<Instrument | null>(null);
+  const [instrumentChoice, setInstrumentChoice] = useState<InstrumentSearchItem | null>(null);
   const [loadingInstrument, setLoadingInstrument] = useState(false);
 
   const [isinError, setIsinError] = useState<string | null>(null);
@@ -43,48 +44,47 @@ export default function TradeSection({
   const [editQuantityValue, setEditQuantityValue] = useState<string>('');
   const [editError, setEditError] = useState<string | null>(null);
 
-  const latestQueryRef = useRef('');
+  const lookupVersion = useRef(0);
 
-  async function resolveInstrument(code: string): Promise<Instrument | null> {
-    latestQueryRef.current = '';
-    const vRes = validateIsin(code);
-    if (!vRes.valid) {
-      setLoadingInstrument(false);
-      setIsinError(vRes.error || 'Неверный ISIN');
-      setCurrentInstrument(null);
-      return null;
-    }
-
-    const query = vRes.normalized;
-    latestQueryRef.current = query;
-    setLoadingInstrument(true);
+  function changeInstrumentQuery(value: string) {
+    lookupVersion.current += 1;
+    setLoadingInstrument(false);
+    setIsin(value);
     setIsinError(null);
+    setInstrumentChoice(null);
+    onSelectInstrument(null);
+  }
+
+  async function resolveInstrument(code: string) {
+    const value = validateIsin(code);
+    if (!value.valid) return;
+    const version = ++lookupVersion.current;
+    setIsin(value.normalized);
+    setLoadingInstrument(true);
     try {
-      const found = await fetchInstrument(query);
-      if (latestQueryRef.current !== query) return null;
-      if (found) {
-        setCurrentInstrument(found);
+      const found = await fetchInstrument(value.normalized);
+      if (version === lookupVersion.current && found) {
         onSelectInstrument(found);
-      } else {
-        setCurrentInstrument(null);
       }
-      return found;
-    } catch (err) {
-      if (latestQueryRef.current !== query) return null;
-      setIsinError(getErrorMessage(err));
-      setCurrentInstrument(null);
-      return null;
+    } catch {
+      // Карточка справочная. При недоступности карточки сделку всё ещё можно добавить по ISIN.
     } finally {
-      if (latestQueryRef.current === query) {
+      if (version === lookupVersion.current) {
         setLoadingInstrument(false);
       }
     }
   }
 
-  function handleIsinBlur() {
-    if (isin.trim()) {
-      resolveInstrument(isin);
-    }
+  function selectInstrument(item: InstrumentSearchItem) {
+    changeInstrumentQuery(item.isin);
+    setInstrumentChoice(item);
+    void resolveInstrument(item.isin);
+  }
+
+  function showTradeInstrument(instrument: Instrument) {
+    lookupVersion.current += 1;
+    setLoadingInstrument(false);
+    onSelectInstrument(instrument);
   }
 
   async function handleAddSubmit(e: React.FormEvent) {
@@ -93,7 +93,8 @@ export default function TradeSection({
 
     const isinRes = validateIsin(isin);
     if (!isinRes.valid) {
-      setIsinError(isinRes.error || 'Неверный ISIN');
+      const looksLikeIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(isinRes.normalized);
+      setIsinError(looksLikeIsin ? isinRes.error ?? 'Неверный ISIN' : 'Выберите облигацию из поиска или введите полный ISIN');
       return;
     }
 
@@ -126,7 +127,7 @@ export default function TradeSection({
     setEditingTradeId(trade.id);
     setEditQuantityValue(trade.quantity.toString());
     setEditError(null);
-    if (trade.instrument) onSelectInstrument(trade.instrument);
+    if (trade.instrument) showTradeInstrument(trade.instrument);
   }
 
   async function saveEditing(id: string) {
@@ -181,9 +182,9 @@ export default function TradeSection({
             id="fill-sample-btn"
             disabled={mutating}
             onClick={() => {
-              setIsin('RU000A1038V6');
+              changeInstrumentQuery('RU000A1038V6');
               setQuantity('100');
-              resolveInstrument('RU000A1038V6');
+              void resolveInstrument('RU000A1038V6');
             }}
             className="text-[11px] text-blue-400 hover:text-blue-300 font-medium transition-colors cursor-pointer"
           >
@@ -193,41 +194,18 @@ export default function TradeSection({
 
         <form onSubmit={handleAddSubmit} id="trade-form">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-            <div>
-              <label
-                htmlFor="isin-input"
-                className="block text-[11px] text-slate-400 mb-1"
-              >
-                ISIN инструмента
-              </label>
-              <div className="relative">
-                <input
-                  id="isin-input"
-                  disabled={mutating}
-                  type="text"
-                  maxLength={12}
-                  value={isin}
-                  onChange={(e) => {
-                    const val = e.target.value.toUpperCase();
-                    setIsin(val);
-                    if (isinError) setIsinError(null);
-                  }}
-                  onBlur={handleIsinBlur}
-                  placeholder="RU000A1038V6"
-                  className={`
-                    w-full rounded-md border bg-[#080d16] px-3 py-2 font-mono text-[13px] text-white
-                    placeholder:text-slate-600 transition-colors
-                    focus:outline-none focus:border-blue-500
-                    ${isinError ? 'border-red-500/80' : 'border-[#1a253a]'}
-                  `}
-                />
-                {loadingInstrument && (
-                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2">
-                    <div className="w-3.5 h-3.5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-                  </div>
-                )}
-              </div>
-            </div>
+            <InstrumentSearch
+              value={isin}
+              selected={instrumentChoice}
+              error={isinError}
+              disabled={mutating}
+              loadingInstrument={loadingInstrument}
+              onChange={changeInstrumentQuery}
+              onBlur={(value) => {
+                if (!instrumentChoice) void resolveInstrument(value);
+              }}
+              onSelect={selectInstrument}
+            />
 
             <div>
               <label
@@ -341,7 +319,7 @@ export default function TradeSection({
                     <div
                       key={trade.id}
                       onClick={() => {
-                        if (trade.instrument) onSelectInstrument(trade.instrument);
+                        if (trade.instrument) showTradeInstrument(trade.instrument);
                       }}
                       className="grid grid-cols-12 items-center py-2 px-1 hover:bg-[#11192a]/50 rounded transition-colors group cursor-pointer"
                     >

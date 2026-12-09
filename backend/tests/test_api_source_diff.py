@@ -2,14 +2,14 @@
 
 import uuid
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 
-from app import contracts
+from app import contracts, market_date
 from app.api.deps import get_fx_rates, get_market_data, get_risk_calculator
 from app.risk_core import calc_dv01
 from tests.test_api_calculations import (
@@ -175,12 +175,50 @@ async def test_diff_without_adapters_uses_saved_data(api, engine):
 async def test_diff_checks_date_and_owner(api, sources):
     ws_id, h, rev = await workspace_with(api, (NEW_BOND, 1))
     calc_id = (await calculate(api, ws_id, h, rev)).json()["id"]
-    r = await api.get(diff_url(calc_id, date.today() + timedelta(days=1)))
+    r = await api.get(diff_url(calc_id, market_date.market_today() + timedelta(days=1)))
     assert r.status_code == 422
     async with second_client() as stranger:
         await stranger.post("/api/v1/workspaces")
         assert (await stranger.get(diff_url(calc_id))).status_code == 404
     assert (await api.get(diff_url(str(uuid.uuid4())))).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("utc_time", "moscow_date"),
+    [
+        (datetime(2026, 12, 8, 20, 59, 59, tzinfo=UTC), date(2026, 12, 8)),
+        (datetime(2026, 12, 8, 21, 0, tzinfo=UTC), date(2026, 12, 9)),
+    ],
+)
+async def test_calculation_and_comparison_use_moscow_day(
+    api, sources, monkeypatch, utc_time, moscow_date
+):
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return utc_time.astimezone(tz)
+
+    monkeypatch.setattr(market_date, "datetime", FrozenDatetime)
+    ws_id, headers, revision = await workspace_with(api, (NEW_BOND, 1))
+
+    default_run = await calculate(api, ws_id, headers, revision, valuation_date=None)
+    assert default_run.status_code == 201
+    assert default_run.json()["valuation_date"] == moscow_date.isoformat()
+    calc_id = default_run.json()["id"]
+    assert (await api.get(diff_url(calc_id))).json()["compared_as_of"] == moscow_date.isoformat()
+
+    for selected_date in (moscow_date, moscow_date - timedelta(days=1)):
+        run = await calculate(api, ws_id, headers, revision, valuation_date=selected_date)
+        comparison = await api.get(diff_url(calc_id, selected_date))
+        assert run.status_code == 201
+        assert run.json()["valuation_date"] == selected_date.isoformat()
+        assert comparison.status_code == 200
+        assert comparison.json()["compared_as_of"] == selected_date.isoformat()
+
+    tomorrow = moscow_date + timedelta(days=1)
+    future_run = await calculate(api, ws_id, headers, revision, valuation_date=tomorrow)
+    assert future_run.status_code == 422
+    assert (await api.get(diff_url(calc_id, tomorrow))).status_code == 422
 
 
 # --- DV01 на сегодня: «сравнить с данными сегодня» ----------------------------------------

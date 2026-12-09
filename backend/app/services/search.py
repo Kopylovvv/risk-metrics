@@ -31,9 +31,13 @@ def normalize_query(raw: str) -> str:
 
 
 def filter_and_rank(
-    items: Iterable[contracts.InstrumentSearchItem], query: str, limit: int
+    items: Iterable[contracts.InstrumentSearchItem],
+    query: str,
+    limit: int,
+    *,
+    currency: str | None = None,
 ) -> tuple[list[contracts.InstrumentSearchItem], int]:
-    """Поиск подстроки без учёта регистра по ISIN и названию, дедупликация и ранжирование
+    """Поиск по ISIN, названию и валюте номинала с дедупликацией и ранжированием
 
     Порядок выдачи:
     0 — точное совпадение ISIN
@@ -41,6 +45,8 @@ def filter_and_rank(
     2 — запрос внутри/в конце ISIN
     3 — короткое или полное название начинается с запроса
     4 — запрос в любом другом месте названия
+
+    Без текста результаты сортируются по названию и ISIN.
     """
     q_norm = normalize_query(query)
     q_upper = q_norm.upper()
@@ -50,6 +56,8 @@ def filter_and_rank(
     scored: list[tuple[tuple[int, str, str], contracts.InstrumentSearchItem]] = []
 
     for item in items:
+        if currency is not None and item.currency != currency:
+            continue
         isin = item.isin.strip().upper()
         if not isin or isin in seen:
             continue
@@ -98,6 +106,8 @@ async def search_instruments(
     limit: int,
     catalog: contracts.InstrumentCatalog | None,
     market: contracts.MarketDataProvider | None = None,
+    *,
+    currency: str | None = None,
 ) -> tuple[list[contracts.InstrumentSearchItem], int]:
     """Ищет облигации по каталогу Мосбиржи или (в офлайн-режиме) по таблице instruments"""
     q_norm = normalize_query(query)
@@ -111,16 +121,16 @@ async def search_instruments(
             )
             for inst in rows
         ]
-        return filter_and_rank(local, q_norm, limit)
+        return filter_and_rank(local, q_norm, limit, currency=currency)
 
     bonds = await catalog.list_bonds()
-    matched, total = filter_and_rank(bonds, q_norm, limit)
+    matched, total = filter_and_rank(bonds, q_norm, limit, currency=currency)
     if total > 0 or market is None:
         return matched, total
 
     # редкий случай: выпуск не попал на активную доску торгов, но пользователь ввёл полный ISIN
     exact_isin = _exact_valid_isin(q_norm)
-    if exact_isin is None:
+    if exact_isin is None or any(bond.isin == exact_isin for bond in bonds):
         return [], 0
     try:
         info = await market.get_instrument(exact_isin)
@@ -133,4 +143,4 @@ async def search_instruments(
         name=info.name or info.isin,
         currency=info.currency,
     )
-    return [item], 1
+    return filter_and_rank([item], q_norm, limit, currency=currency)
