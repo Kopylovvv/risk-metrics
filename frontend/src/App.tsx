@@ -30,6 +30,7 @@ export default function App() {
   const [calcError, setCalcError] = useState<string | null>(null);
   const [openingHistory, setOpeningHistory] = useState(false);
   const resultRef = useRef<HTMLDivElement>(null);
+  const focusSavedResult = useRef(false);
 
   const [mutating, setMutating] = useState(false);
   const [mutError, setMutError] = useState<string | null>(null);
@@ -40,6 +41,13 @@ export default function App() {
   // устаревание считается по revision: верно и после своих правок, и после 409 из-за другой вкладки
   const isStale = !isHistorical && isResultStale(workspace, calcResult);
   const busy = mutating || calculating || openingHistory;
+
+  useEffect(() => {
+    if (!focusSavedResult.current) return;
+    focusSavedResult.current = false;
+    resultRef.current?.focus({ preventScroll: true });
+    resultRef.current?.scrollIntoView({ block: 'start' });
+  }, [calcResult]);
 
   useEffect(() => {
     let cancelled = false;
@@ -184,9 +192,10 @@ export default function App() {
     if (busy) return;
     setOpeningHistory(true);
     try {
-      setCalcResult(await getCalculation(id));
+      const saved = await getCalculation(id);
+      focusSavedResult.current = true;
+      setCalcResult(saved);
       setCalcError(null);
-      resultRef.current?.scrollIntoView({ block: 'nearest' });
     } finally {
       setOpeningHistory(false);
     }
@@ -229,7 +238,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#070b14] text-slate-100 antialiased">
-      <Header />
+      <Header history={workspace && (
+        <CalculationHistory
+          workspaceId={workspace.id}
+          activeCalculationId={calcResult?.id}
+          latestCalculationId={workspace.lastCalculationId}
+          busy={busy}
+          onOpen={handleOpenCalculation}
+        />
+      )} />
 
       <main className="flex-1 mx-auto w-full max-w-[1440px] px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -252,17 +269,7 @@ export default function App() {
           <div className="lg:col-span-7 min-w-0 space-y-6">
             <InstrumentInfo instrument={selectedInstrument} />
 
-            {workspace && (
-              <CalculationHistory
-                workspaceId={workspace.id}
-                activeCalculationId={calcResult?.id}
-                latestCalculationId={workspace.lastCalculationId}
-                busy={busy}
-                onOpen={handleOpenCalculation}
-              />
-            )}
-
-            <div ref={resultRef}>
+            <div ref={resultRef} tabIndex={-1} role="region" aria-label="Результаты расчёта" className="scroll-mt-4">
               <ResultsPanel
                 result={calcResult}
                 loading={calculating}

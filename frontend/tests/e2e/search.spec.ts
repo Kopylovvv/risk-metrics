@@ -13,13 +13,15 @@ const EUR_BOND = {
   currency: 'EUR',
 };
 
-test('Поиск по названию и валюте, выбор с клавиатуры и добавление новой бумаги', async ({ page }) => {
-  const searchRequests: Array<{ q: string; currency: string | null }> = [];
+test('Поиск по названию и нескольким валютам, выбор с клавиатуры и добавление новой бумаги', async ({ page }) => {
+  const searchRequests: Array<{ q: string; currencies: string[] }> = [];
   await page.route(url => url.pathname === '/api/v1/instruments', (route) => {
     const params = new URL(route.request().url()).searchParams;
-    const currency = params.get('currency');
-    searchRequests.push({ q: params.get('q') ?? '', currency });
-    const items = currency === 'EUR' ? [EUR_BOND] : [OFZ, EUR_BOND];
+    const currencies = params.getAll('currency');
+    searchRequests.push({ q: params.get('q') ?? '', currencies });
+    const items = [OFZ, EUR_BOND].filter(item => (
+      !currencies.length || currencies.includes(item.currency)
+    ));
     return route.fulfill({ json: { items, total: items.length } });
   });
   await page.route(`**/api/v1/instruments/${EUR_BOND.isin}`, route => route.fulfill({
@@ -30,14 +32,39 @@ test('Поиск по названию и валюте, выбор с клави
 
   const field = page.getByRole('combobox', { name: 'Название или ISIN' });
   const list = page.getByRole('listbox', { name: 'Найденные облигации' });
-  const filter = page.getByRole('combobox', { name: 'Валюта облигации' });
-  await filter.selectOption('EUR');
+  const filter = page.getByRole('group', { name: 'Валюта облигации' });
+  const eur = filter.getByRole('button', { name: /EUR/ });
+  const rub = filter.getByRole('button', { name: /RUB/ });
+  await expect(filter.getByRole('button', { pressed: false })).toHaveCount(4);
+  await expect(filter.getByText('Все', { exact: true })).toBeVisible();
+  await field.fill('ГазКЗ');
+  await expect(list.getByRole('option')).toHaveCount(2);
+  expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: [] });
+
+  await field.fill('');
+  await eur.click();
+  await expect(eur).toHaveAttribute('aria-pressed', 'true');
   await expect(list.getByRole('option')).toHaveCount(1);
-  expect(searchRequests).toContainEqual({ q: '', currency: 'EUR' });
+  expect(searchRequests).toContainEqual({ q: '', currencies: ['EUR'] });
+  await rub.click();
+  await expect(rub).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('option')).toHaveCount(2);
+  expect(searchRequests).toContainEqual({ q: '', currencies: ['EUR', 'RUB'] });
 
   await field.fill('ГазКЗ');
+  await expect(list.getByRole('option')).toHaveCount(2);
+  expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR', 'RUB'] });
+  await eur.click();
+  await rub.click();
+  await expect(filter.getByRole('button', { pressed: false })).toHaveCount(4);
+  await expect(filter.getByText('Все', { exact: true })).toBeVisible();
+  await expect(list.getByRole('option')).toHaveCount(2);
+
+  await eur.click();
+  await field.focus();
+  await expect(list.getByRole('option')).toHaveCount(1);
   await expect(list.getByRole('option')).toContainText(EUR_BOND.isin);
-  expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currency: 'EUR' });
+  expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR'] });
   await field.press('ArrowDown');
   await field.press('Enter');
   await expect(field).toHaveValue(EUR_BOND.isin);

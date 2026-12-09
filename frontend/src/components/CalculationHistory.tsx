@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getErrorMessage, listCalculations } from '@/api/client';
 import type { CalculationSummary } from '@/types/api';
 import { formatCalendarDate, formatNumber } from '@/utils/helpers';
@@ -83,7 +83,7 @@ function HistoryList({
   }
 
   return (
-    <div className="space-y-3 border-t border-[#162033] px-4 py-3 sm:px-5">
+    <div className="space-y-3 px-4 py-3 sm:px-5">
       {page.items.length > 0 && (
         <ul className="divide-y divide-[#162033]" aria-label="Сохранённые расчёты">
           {page.items.map((item) => {
@@ -169,14 +169,53 @@ export default function CalculationHistory({
 }: CalculationHistoryProps) {
   const [expanded, setExpanded] = useState(false);
   const historyId = useId();
+  const controlRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!expanded) return;
+
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !controlRef.current?.contains(event.target)) {
+        setExpanded(false);
+      }
+    }
+
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setExpanded(false);
+      triggerRef.current?.focus();
+    }
+
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [expanded]);
+
+  async function openSavedCalculation(id: string) {
+    await onOpen(id);
+    setExpanded(false);
+  }
 
   return (
-    <div className="rounded-xl border border-[#1a2438] bg-[#0c121e]">
+    <div
+      ref={controlRef}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          setExpanded(false);
+        }
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         aria-expanded={expanded}
         aria-controls={historyId}
-        className="flex w-full items-center justify-between gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-slate-200 hover:bg-[#111a2b] sm:px-5"
+        className="flex min-h-9 items-center gap-2 rounded-lg border border-[#263653] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#17243a]"
         onClick={() => setExpanded((open) => !open)}
       >
         История расчётов
@@ -193,13 +232,19 @@ export default function CalculationHistory({
           <path d="m4 6 4 4 4-4" />
         </svg>
       </button>
-      <div id={historyId} hidden={!expanded}>
+      <div
+        id={historyId}
+        role="region"
+        aria-label="История расчётов"
+        hidden={!expanded}
+        className="absolute inset-x-0 top-full z-30 mt-2 max-h-[min(60dvh,26rem)] overflow-y-auto overscroll-contain rounded-xl border border-[#263653] bg-[#0c121e] shadow-lg sm:left-auto sm:w-96"
+      >
         {expanded && (
           <HistoryList
             key={`${workspaceId}:${latestCalculationId ?? ''}`}
             workspaceId={workspaceId}
             activeCalculationId={activeCalculationId}
-            onOpen={onOpen}
+            onOpen={openSavedCalculation}
             busy={busy}
           />
         )}

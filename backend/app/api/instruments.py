@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from app import contracts, errors
 from app.api.convert import instrument_out
@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/v1/instruments", tags=["Инструменты"]
 
 # та же проверка ISIN, что и в теле запроса сделки
 _isin = TypeAdapter(Isin)
+CurrencyCode = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
 
 
 @router.get(
@@ -33,7 +34,8 @@ _isin = TypeAdapter(Isin)
     description=(
         "Ищет совпадения без учёта регистра в любом месте названия и ISIN по справочнику "
         "выпусков Мосбиржи (с кэшем в памяти). Точное совпадение ISIN всегда первое, дубли "
-        "из разных режимов торгов убираются. При наличии `currency` можно искать без `q`. "
+        "из разных режимов торгов убираются. Повторный параметр `currency` добавляет ещё "
+        "одну валюту номинала в выдачу. При наличии `currency` можно искать без `q`. "
         "Пустая выдача — `200` с `items: []`, сбой "
         "источника — `503 PROVIDER_UNAVAILABLE`"
     ),
@@ -51,12 +53,12 @@ async def search(
         Query(ge=1, le=SEARCH_LIMIT_MAX, description="Максимум позиций в выдаче"),
     ] = SEARCH_LIMIT_DEFAULT,
     currency: Annotated[
-        str | None,
-        Query(pattern=r"^[A-Z]{3}$", description="Трёхбуквенный код валюты номинала, например USD"),
+        list[CurrencyCode] | None,
+        Query(description="Код валюты номинала. Можно передать несколько параметров currency."),
     ] = None,
 ):
     normalized = normalize_query(q or "")
-    if len(normalized) < SEARCH_QUERY_MIN_LENGTH and (q is not None or currency is None):
+    if len(normalized) < SEARCH_QUERY_MIN_LENGTH and (q is not None or not currency):
         raise errors.validation_error(
             f"Запрос должен содержать не менее {SEARCH_QUERY_MIN_LENGTH} символов",
             field="query.q",
@@ -68,7 +70,7 @@ async def search(
         )
     try:
         items, total = await search_instruments(
-            db, normalized, limit, catalog, market, currency=currency
+            db, normalized, limit, catalog, market, currencies=frozenset(currency or ())
         )
     except contracts.MarketDataError as exc:
         raise errors.provider_unavailable() from exc

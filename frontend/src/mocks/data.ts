@@ -115,11 +115,11 @@ export async function mockFetchInstrument(isin: string): Promise<Instrument | nu
   return findMockInstrument(isin);
 }
 
-export function mockSearchInstruments(query: string, currency?: string): InstrumentSearchItem[] {
+export function mockSearchInstruments(query: string, currencies: readonly string[]): InstrumentSearchItem[] {
   const text = query.trim().toUpperCase();
   return mockInstruments
     .filter((instrument) => (
-      (!currency || instrument.currency === currency)
+      (!currencies.length || currencies.includes(instrument.currency))
       && (instrument.isin.includes(text) || instrument.name?.toUpperCase().includes(text))
     ))
     .map(({ isin, name, currency }) => ({ isin, name: name ?? isin, currency, shortName: null }));
