@@ -48,7 +48,7 @@ export default function InstrumentSearch({
 
   const query = value.trim().replace(/\s+/g, ' ');
   const canSearch = query.length >= 2;
-  const showDropdown = open && !disabled && (canSearch || !compact);
+  const showDropdown = open && !disabled;
   const showResults = open && !disabled && canSearch;
   const current = result?.query === query && result.currencies === currencies ? result : null;
   const items = showResults ? current?.items ?? [] : [];

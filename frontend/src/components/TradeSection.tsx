@@ -204,7 +204,7 @@ export default function TradeSection({
 
   return (
     <>
-      <section aria-label="Позиции портфеля" className="rm-card overflow-hidden">
+      <section aria-label="Позиции портфеля" className="rm-card">
         {/* Card header with inline add form on desktop */}
         <div className="flex flex-col gap-3 border-b border-[#141d31] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-baseline gap-2.5">
