@@ -106,6 +106,9 @@ export default function App() {
     try {
       const ws = await getWorkspace();
       setWorkspace(ws);
+      if (!ws.lastCalculationId) {
+        setCalcResult(null);
+      }
     } catch {
       // Already shown
     }

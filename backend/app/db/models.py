@@ -70,6 +70,8 @@ class Workspace(Base):
     session_key_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     # +1 при каждом изменении набора; по нему ловим конфликт 409
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # После очистки показываем на основном экране только расчёты более новой версии набора.
+    cleared_revision: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = created_at_column()
     updated_at: Mapped[datetime] = updated_at_column()
 

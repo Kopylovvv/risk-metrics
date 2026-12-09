@@ -62,8 +62,8 @@ class WorkspaceOut(BaseModel):
     last_calculation_id: UUID | None = Field(
         None,
         description=(
-            "Последний расчёт этого набора (GET /api/v1/calculations/{id}); null, если не считали."
-            " Нужен, чтобы после перезагрузки страницы показать результат"
+            "Последний расчёт этого набора (GET /api/v1/calculations/{id}). "
+            "Null до первого расчёта или пока после очистки набора не выполнили новый расчёт."
         ),
     )
     created_at: datetime

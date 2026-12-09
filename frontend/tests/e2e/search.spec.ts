@@ -13,7 +13,8 @@ const EUR_BOND = {
   currency: 'EUR',
 };
 
-test('Поиск по названию и нескольким валютам, выбор с клавиатуры и добавление новой бумаги', async ({ page }) => {
+test('Валюты фильтруют текстовый поиск, но сами не запускают подсказки', async ({ page }) => {
+  await page.clock.install();
   const searchRequests: Array<{ q: string; currencies: string[] }> = [];
   await page.route(url => url.pathname === '/api/v1/instruments', (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -42,26 +43,36 @@ test('Поиск по названию и нескольким валютам, �
   expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: [] });
 
   await field.fill('');
+  const initialQueryCount = searchRequests.length;
   await eur.click();
   await expect(eur).toHaveAttribute('aria-pressed', 'true');
-  await expect(list.getByRole('option')).toHaveCount(1);
-  expect(searchRequests).toContainEqual({ q: '', currencies: ['EUR'] });
   await rub.click();
   await expect(rub).toHaveAttribute('aria-pressed', 'true');
-  await expect(list.getByRole('option')).toHaveCount(2);
-  expect(searchRequests).toContainEqual({ q: '', currencies: ['EUR', 'RUB'] });
+  await expect(list).toBeHidden();
+  await expect(field).toHaveAttribute('aria-busy', 'false');
+  await page.clock.runFor(250);
+  expect(searchRequests).toHaveLength(initialQueryCount);
 
+  await field.fill('Г');
+  await page.clock.runFor(250);
+  await expect(list).toBeHidden();
+  expect(searchRequests).toHaveLength(initialQueryCount);
   await field.fill('ГазКЗ');
   await expect(list.getByRole('option')).toHaveCount(2);
   expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR', 'RUB'] });
+
+  const filteredQueryCount = searchRequests.length;
   await eur.click();
   await rub.click();
   await expect(filter.getByRole('button', { pressed: false })).toHaveCount(4);
   await expect(filter.getByText('Все', { exact: true })).toBeVisible();
-  await expect(list.getByRole('option')).toHaveCount(2);
+  await expect(list).toBeHidden();
+  await expect(field).toHaveAttribute('aria-busy', 'false');
 
   await eur.click();
-  await field.focus();
+  await page.clock.runFor(250);
+  expect(searchRequests).toHaveLength(filteredQueryCount);
+  await field.click();
   await expect(list.getByRole('option')).toHaveCount(1);
   await expect(list.getByRole('option')).toContainText(EUR_BOND.isin);
   expect(searchRequests).toContainEqual({ q: 'ГазКЗ', currencies: ['EUR'] });
@@ -105,6 +116,10 @@ test('Ответ по прежнему запросу не заменяет св
   await field.fill('старый');
   await oldRequest;
   try {
+    const rub = page.getByRole('group', { name: 'Валюта облигации' }).getByRole('button', { name: /RUB/ });
+    await rub.click();
+    await expect(field).toHaveAttribute('aria-busy', 'false');
+    await expect(list).toBeHidden();
     await field.fill('26238');
     await expect(list.getByRole('option')).toContainText(OFZ.isin);
     releaseOldResponse();

@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TypeVar
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -619,7 +619,14 @@ def _result_row(
 async def latest_calculation_id(db: AsyncSession, workspace_id: uuid.UUID) -> uuid.UUID | None:
     return await db.scalar(
         select(CalculationRun.id)
-        .where(CalculationRun.workspace_id == workspace_id)
+        .join(Workspace, Workspace.id == CalculationRun.workspace_id)
+        .where(
+            CalculationRun.workspace_id == workspace_id,
+            or_(
+                Workspace.cleared_revision.is_(None),
+                CalculationRun.workspace_revision > Workspace.cleared_revision,
+            ),
+        )
         .order_by(CalculationRun.created_at.desc(), CalculationRun.id.desc())
         .limit(1)
     )

@@ -81,6 +81,11 @@ export default function InstrumentSearch({
     setActiveIndex(-1);
   }
 
+  function close() {
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
   function toggleCurrency(code: string) {
     setCurrencies((selectedCodes) =>
       selectedCodes.includes(code)
@@ -91,16 +96,14 @@ export default function InstrumentSearch({
   }
 
   function choose(item: InstrumentSearchItem) {
-    setOpen(false);
-    setActiveIndex(-1);
+    close();
     onSelect(item);
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Escape' && open) {
       event.preventDefault();
-      setOpen(false);
-      setActiveIndex(-1);
+      close();
       return;
     }
 
@@ -132,8 +135,7 @@ export default function InstrumentSearch({
       className="relative"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
-        setOpen(false);
-        setActiveIndex(-1);
+        close();
         onBlur(value);
       }}
     >
@@ -161,6 +163,7 @@ export default function InstrumentSearch({
           maxLength={64}
           value={value}
           onFocus={show}
+          onClick={show}
           onChange={(event) => {
             show();
             onChange(event.target.value);
