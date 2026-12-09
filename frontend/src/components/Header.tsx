@@ -1,9 +1,11 @@
-export default function Header() {
+import type { ReactNode } from 'react';
+
+export default function Header({ history }: { history: ReactNode }) {
   return (
     <header className="bg-[#0b0f1a] border-b border-[#182235]">
-      <div className="mx-auto max-w-[1440px] px-6 py-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[#111a2e] border border-[#1e2d4a] flex items-center justify-center shadow-inner">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:flex-nowrap sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#1e2d4a] bg-[#111a2e] shadow-inner">
             <svg
               className="w-5 h-5 text-blue-400"
               viewBox="0 0 24 24"
@@ -29,7 +31,7 @@ export default function Header() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="relative flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:shrink-0 sm:flex-nowrap">
           {import.meta.env.VITE_USE_MOCKS === 'true' && (
             <span className="text-[11px] text-amber-400/80 bg-amber-400/10 border border-amber-400/20 rounded px-2 py-0.5">
               mock
@@ -50,6 +52,7 @@ export default function Header() {
             </svg>
             <span>Риск-аналитик</span>
           </div>
+          {history}
         </div>
       </div>
     </header>

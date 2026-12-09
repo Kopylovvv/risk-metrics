@@ -35,7 +35,7 @@ def filter_and_rank(
     query: str,
     limit: int,
     *,
-    currency: str | None = None,
+    currencies: frozenset[str] = frozenset(),
 ) -> tuple[list[contracts.InstrumentSearchItem], int]:
     """Поиск по ISIN, названию и валюте номинала с дедупликацией и ранжированием
 
@@ -56,7 +56,7 @@ def filter_and_rank(
     scored: list[tuple[tuple[int, str, str], contracts.InstrumentSearchItem]] = []
 
     for item in items:
-        if currency is not None and item.currency != currency:
+        if currencies and item.currency not in currencies:
             continue
         isin = item.isin.strip().upper()
         if not isin or isin in seen:
@@ -107,7 +107,7 @@ async def search_instruments(
     catalog: contracts.InstrumentCatalog | None,
     market: contracts.MarketDataProvider | None = None,
     *,
-    currency: str | None = None,
+    currencies: frozenset[str] = frozenset(),
 ) -> tuple[list[contracts.InstrumentSearchItem], int]:
     """Ищет облигации по каталогу Мосбиржи или (в офлайн-режиме) по таблице instruments"""
     q_norm = normalize_query(query)
@@ -121,10 +121,10 @@ async def search_instruments(
             )
             for inst in rows
         ]
-        return filter_and_rank(local, q_norm, limit, currency=currency)
+        return filter_and_rank(local, q_norm, limit, currencies=currencies)
 
     bonds = await catalog.list_bonds()
-    matched, total = filter_and_rank(bonds, q_norm, limit, currency=currency)
+    matched, total = filter_and_rank(bonds, q_norm, limit, currencies=currencies)
     if total > 0 or market is None:
         return matched, total
 
@@ -143,4 +143,4 @@ async def search_instruments(
         name=info.name or info.isin,
         currency=info.currency,
     )
-    return filter_and_rank([item], q_norm, limit, currency=currency)
+    return filter_and_rank([item], q_norm, limit, currencies=currencies)

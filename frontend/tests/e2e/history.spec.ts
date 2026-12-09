@@ -33,7 +33,8 @@ test('История загружается по запросу и открыв�
   await expect(page.locator('#total-dv01')).toBeVisible();
   await expect(page.getByRole('cell', { name: '120', exact: true })).toBeVisible();
 
-  const historyToggle = page.getByRole('button', { name: 'История расчётов' });
+  const historyToggle = page.getByRole('banner').getByRole('button', { name: 'История расчётов' });
+  await expect(page.getByRole('button', { name: 'История расчётов' })).toHaveCount(1);
   await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
   expect(historyOffsets).toEqual([]);
   await historyToggle.click();
@@ -54,15 +55,48 @@ test('История загружается по запросу и открыв�
   }), { times: 1 });
   await open.click();
   await expect(historicalRow.getByRole('alert')).toContainText('Не удалось открыть расчёт');
+  await expect(historyToggle).toHaveAttribute('aria-expanded', 'true');
   await open.click();
+  await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+  const result = page.getByRole('region', { name: 'Результаты расчёта', exact: true });
+  await expect(result).toBeFocused();
+  await expect(result).toBeInViewport();
   await expect(page.getByRole('cell', { name: '100', exact: true })).toBeVisible();
   await expect(page.locator('#trade-list')).toContainText('120');
-  await expect(historicalRow.getByRole('alert')).toHaveCount(0);
-  await expect(historicalRow.getByRole('button')).toHaveAttribute('aria-current', 'true');
   await expect(page.getByText('Из истории', { exact: true })).toBeVisible();
   await expect(page.getByText('Дата оценки', { exact: false }).locator('time'))
     .toHaveAttribute('datetime', firstRun.valuation_date);
   await expect(page.locator('[title="Время сохранённого запуска расчёта"] time'))
     .toHaveAttribute('datetime', firstRun.completed_at ?? firstRun.created_at);
   await expect(page.getByText(initialQuote, { exact: true })).toBeVisible();
+
+  await historyToggle.click();
+  await page.getByRole('button', { name: 'Показать ещё' }).click();
+  await expect(historicalRow.getByRole('alert')).toHaveCount(0);
+  await expect(historicalRow.getByRole('button')).toHaveAttribute('aria-current', 'true');
+});
+
+test('История сразу видна в мобильной шапке и закрывается клавишей Escape и кликом снаружи', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+
+  const header = page.getByRole('banner');
+  const toggle = header.getByRole('button', { name: 'История расчётов' });
+  const history = header.getByRole('region', { name: 'История расчётов' });
+  await expect(toggle).toBeInViewport();
+  await toggle.press('Enter');
+  await expect(history.getByText('Сохранённых расчётов пока нет.')).toBeVisible();
+  const panel = await history.boundingBox();
+  expect(panel).not.toBeNull();
+  expect(panel!.x).toBeGreaterThanOrEqual(0);
+  expect(panel!.x + panel!.width).toBeLessThanOrEqual(390);
+
+  await page.keyboard.press('Escape');
+  await expect(history).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  await toggle.click();
+  await expect(history).toBeVisible();
+  await header.getByRole('heading', { name: 'Система расчёта рыночного риска' }).click();
+  await expect(history).toBeHidden();
 });

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { InstrumentSearchItem } from '@/types/api';
 import { searchInstruments } from '@/api/client';
 
-const CURRENCIES = ['RUB', 'USD', 'EUR', 'CNY'];
+const CURRENCIES = [
+  { code: 'RUB', symbol: '₽', name: 'Российский рубль' },
+  { code: 'USD', symbol: '$', name: 'Доллар США' },
+  { code: 'EUR', symbol: '€', name: 'Евро' },
+  { code: 'CNY', symbol: '¥', name: 'Китайский юань' },
+];
 const OPTIONS_ID = 'instrument-options';
 
 interface InstrumentSearchProps {
@@ -18,7 +23,7 @@ interface InstrumentSearchProps {
 
 interface SearchResult {
   query: string;
-  currency: string;
+  currencies: readonly string[];
   items: InstrumentSearchItem[];
   failed: boolean;
 }
@@ -33,16 +38,16 @@ export default function InstrumentSearch({
   onBlur,
   onSelect,
 }: InstrumentSearchProps) {
-  const [currency, setCurrency] = useState('');
+  const [currencies, setCurrencies] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [result, setResult] = useState<SearchResult | null>(null);
   const options = useRef<HTMLUListElement>(null);
 
   const query = value.trim().replace(/\s+/g, ' ');
-  const canSearch = query.length >= 2 || (query.length === 0 && currency !== '');
+  const canSearch = query.length >= 2 || (query.length === 0 && currencies.length > 0);
   const showResults = open && !disabled && canSearch;
-  const current = result?.query === query && result.currency === currency ? result : null;
+  const current = result?.query === query && result.currencies === currencies ? result : null;
   const items = showResults ? current?.items ?? [] : [];
   const activeOption = items[activeIndex];
 
@@ -52,13 +57,13 @@ export default function InstrumentSearch({
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const found = await searchInstruments(query, currency || undefined, request.signal);
+        const found = await searchInstruments(query, currencies, request.signal);
         if (!request.signal.aborted) {
-          setResult({ query, currency, items: found, failed: false });
+          setResult({ query, currencies, items: found, failed: false });
         }
       } catch {
         if (!request.signal.aborted) {
-          setResult({ query, currency, items: [], failed: true });
+          setResult({ query, currencies, items: [], failed: true });
         }
       }
     }, 200);
@@ -66,11 +71,18 @@ export default function InstrumentSearch({
       window.clearTimeout(timer);
       request.abort();
     };
-  }, [currency, query, showResults]);
+  }, [currencies, query, showResults]);
 
   function show() {
     setOpen(true);
     setActiveIndex(-1);
+  }
+
+  function toggleCurrency(code: string) {
+    setCurrencies((selected) => selected.includes(code)
+      ? selected.filter((item) => item !== code)
+      : [...selected, code]);
+    show();
   }
 
   function choose(item: InstrumentSearchItem) {
@@ -112,6 +124,7 @@ export default function InstrumentSearch({
 
   return (
     <div
+      className="relative"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
         setOpen(false);
@@ -119,24 +132,9 @@ export default function InstrumentSearch({
         onBlur(value);
       }}
     >
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <label htmlFor="isin-input" className="text-[11px] text-slate-400">
-          Название или ISIN
-        </label>
-        <select
-          aria-label="Валюта облигации"
-          value={currency}
-          disabled={disabled}
-          onChange={(event) => {
-            setCurrency(event.target.value);
-            show();
-          }}
-          className="rounded border border-[#1a253a] bg-[#080d16] px-1.5 py-0.5 text-[11px] text-slate-300 disabled:opacity-50"
-        >
-          <option value="">Все валюты</option>
-          {CURRENCIES.map((code) => <option value={code} key={code}>{code}</option>)}
-        </select>
-      </div>
+      <label htmlFor="isin-input" className="mb-1 block text-[11px] text-slate-400">
+        Название или ISIN
+      </label>
       <div className="relative">
         <input
           id="isin-input"
@@ -173,51 +171,81 @@ export default function InstrumentSearch({
             <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-400 border-t-transparent" />
           </div>
         )}
-        {showResults && (
-          <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-[#1e2a3f] bg-[#0f1728] shadow-lg">
-            {items.length > 0 ? (
-              <ul
-                id={OPTIONS_ID}
-                ref={options}
-                role="listbox"
-                aria-label="Найденные облигации"
-                className="max-h-56 overflow-y-auto"
-              >
-                {items.map((item, index) => (
-                  <li
-                    key={item.isin}
-                    id={`${OPTIONS_ID}-${index}`}
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={index === activeIndex}
-                    title={item.name}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => choose(item)}
-                    className={`cursor-pointer border-b border-[#1a253a] px-3 py-2 last:border-b-0 hover:bg-[#142036]
-                      ${index === activeIndex ? 'bg-[#142036]' : ''}`}
-                  >
-                    <div className="truncate text-[12px] text-slate-200">{item.name}</div>
-                    <div className="mt-0.5 flex flex-wrap justify-between font-mono text-[11px] text-slate-400">
-                      <span>{item.isin}</span>
-                      {item.currency && <span>{item.currency}</span>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div role="status" className="px-3 py-2 text-[11px] text-slate-300">
-                {!current && 'Ищем облигации…'}
-                {current?.failed && 'Справочник недоступен. Полный ISIN можно ввести вручную.'}
-                {current && !current.failed && 'Облигации не найдены.'}
-              </div>
-            )}
-          </div>
-        )}
       </div>
       {selected && (
         <p title={selected.name} className="mt-1 truncate text-[11px] text-slate-400">
           {selected.shortName || selected.name}
         </p>
+      )}
+      <div role="group" aria-label="Валюта облигации" className="mt-2">
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-[11px] text-slate-400">Валюты</span>
+          {currencies.length === 0 && <span className="text-[11px] text-slate-400">Все</span>}
+        </div>
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {CURRENCIES.map(({ code, symbol, name }) => {
+            const pressed = currencies.includes(code);
+            return (
+              <button
+                key={code}
+                type="button"
+                aria-label={`${name} (${code})`}
+                title={`${name} (${code})`}
+                aria-pressed={pressed}
+                disabled={disabled}
+                onClick={() => toggleCurrency(code)}
+                className={`inline-grid h-10 w-10 cursor-pointer place-items-center rounded-md border text-sm leading-none
+                  transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400
+                  disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:w-8
+                  ${pressed
+                    ? 'border-emerald-500/60 bg-emerald-950 text-emerald-200 font-semibold hover:bg-emerald-900'
+                    : 'border-[#253451] bg-[#111b30] text-slate-200 hover:bg-[#1b2a46]'}`}
+              >
+                {symbol}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {showResults && (
+        <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-[#1e2a3f] bg-[#0f1728] shadow-lg">
+          {items.length > 0 ? (
+            <ul
+              id={OPTIONS_ID}
+              ref={options}
+              role="listbox"
+              aria-label="Найденные облигации"
+              className="max-h-56 overflow-y-auto"
+            >
+              {items.map((item, index) => (
+                <li
+                  key={item.isin}
+                  id={`${OPTIONS_ID}-${index}`}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={index === activeIndex}
+                  title={item.name}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(item)}
+                  className={`cursor-pointer border-b border-[#1a253a] px-3 py-2 last:border-b-0 hover:bg-[#142036]
+                    ${index === activeIndex ? 'bg-[#142036]' : ''}`}
+                >
+                  <div className="truncate text-[12px] text-slate-200">{item.name}</div>
+                  <div className="mt-0.5 flex flex-wrap justify-between font-mono text-[11px] text-slate-400">
+                    <span>{item.isin}</span>
+                    {item.currency && <span>{item.currency}</span>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div role="status" className="px-3 py-2 text-[11px] text-slate-300">
+              {!current && 'Ищем облигации…'}
+              {current?.failed && 'Справочник недоступен. Полный ISIN можно ввести вручную.'}
+              {current && !current.failed && 'Облигации не найдены.'}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

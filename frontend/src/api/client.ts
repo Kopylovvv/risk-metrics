@@ -238,14 +238,19 @@ export async function fetchInstrument(isin: string): Promise<Instrument | null> 
 
 export async function searchInstruments(
   query: string,
-  currency?: string,
+  currencies: readonly string[],
   signal?: AbortSignal,
 ): Promise<InstrumentSearchItem[]> {
   if (USE_MOCKS) {
-    return mockSearchInstruments(query, currency);
+    return mockSearchInstruments(query, currencies);
   }
+  const params = new URLSearchParams();
+  const text = query.trim();
+  if (text) params.set('q', text);
+  for (const currency of currencies) params.append('currency', currency);
+
   const { data } = await api.get<{ items: InstrumentSearchItem[] }>('/v1/instruments', {
-    params: { q: query.trim() || undefined, currency },
+    params,
     signal,
   });
   return data.items;
