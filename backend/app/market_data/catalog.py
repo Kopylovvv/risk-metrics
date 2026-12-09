@@ -15,7 +15,7 @@ import httpx
 
 from app.contracts import InstrumentSearchItem, MarketDataError
 from app.enums import RowErrorCode
-from app.market_data.moex import CURRENCY_ALIASES, ISO_CURRENCY, ISS_URL, USER_AGENT
+from app.market_data.moex import CURRENCY_ALIASES, ISO_CURRENCY, ISS_URL, iss_client
 from app.observability import error_type, observe_source
 
 logger = logging.getLogger(__name__)
@@ -69,12 +69,11 @@ class MoexBondCatalog:
     async def _fetch_catalog(self) -> tuple[InstrumentSearchItem, ...]:
         started = time.perf_counter()
         try:
-            async with httpx.AsyncClient(
-                base_url=self._base_url,
-                timeout=CATALOG_TIMEOUT_SECONDS,
-                transport=self._transport,
+            async with iss_client(
+                self._base_url,
+                CATALOG_TIMEOUT_SECONDS,
+                self._transport,
                 follow_redirects=True,
-                headers={"User-Agent": USER_AGENT},
             ) as client:
                 response = await client.get(
                     CATALOG_PATH,
