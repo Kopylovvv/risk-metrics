@@ -265,6 +265,16 @@ export async function mockDeleteTrade(
   return mockGetWorkspace();
 }
 
+export async function mockClearTrades(expectedRevision: number): Promise<Workspace> {
+  if (expectedRevision !== mockRevision) {
+    throw new Error('Конфликт ревизий: набор уже изменён');
+  }
+  mockTrades = [];
+  mockRevision += 1;
+  mockLastCalcId = null;
+  return mockGetWorkspace();
+}
+
 export async function mockRunCalculation(
   expectedRevision: number,
   _valuationDate?: string,

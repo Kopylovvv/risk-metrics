@@ -261,6 +261,9 @@ async def test_foreign_workspace_is_not_found(api):
             await stranger.delete(
                 trades_url(ws_id, trade_id), params={"expected_revision": 1}, headers=stranger_h
             ),
+            await stranger.delete(
+                trades_url(ws_id), params={"expected_revision": 1}, headers=stranger_h
+            ),
         ]
     for r in responses:
         assert r.status_code == 404, r.text
@@ -299,6 +302,9 @@ async def test_changes_require_csrf_token(api, token):
     r = await add(api, ws_id, headers)
     assert r.status_code == 403
     assert r.json()["code"] == "CSRF_TOKEN_INVALID"
+    cleared = await api.delete(trades_url(ws_id), params={"expected_revision": 0}, headers=headers)
+    assert cleared.status_code == 403
+    assert cleared.json()["code"] == "CSRF_TOKEN_INVALID"
 
 
 async def test_foreign_origin_is_rejected(api):

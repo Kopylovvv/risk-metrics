@@ -299,6 +299,72 @@ async def test_workspace_points_to_last_calculation(api, market_in_db, sources):
     assert r.json()["last_calculation_id"] == second
 
 
+async def test_clearing_portfolio_preserves_history_and_resets_latest_run(
+    api, market_in_db, sources
+):
+    ws_id, headers, revision = await workspace_with(api, (USD_BOND, -10), (FIXED, 1))
+    original = (await calculate(api, ws_id, headers, revision)).json()
+    assert original["status"] == "success"
+    url = f"/api/v1/workspaces/{ws_id}"
+    before = (await api.get(url)).json()
+
+    conflict = await api.delete(
+        trades_url(ws_id), params={"expected_revision": revision - 1}, headers=headers
+    )
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "REVISION_CONFLICT")
+    assert (await api.get(url)).json() == before
+
+    cleared = await api.delete(
+        trades_url(ws_id), params={"expected_revision": revision}, headers=headers
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["revision"] == revision + 1
+    assert cleared.json()["trades"] == []
+    assert cleared.json()["last_calculation_id"] is None
+    reopened = (await api.post("/api/v1/workspaces")).json()
+    assert reopened["id"] == ws_id and reopened["last_calculation_id"] is None
+
+    history = (await api.get(f"{url}/calculations")).json()
+    assert [entry["id"] for entry in history["items"]] == [original["id"]]
+    assert history["items"][0]["is_current"] is False
+    saved = (await api.get(f"/api/v1/calculations/{original['id']}")).json()
+    expected_rows = sorted(
+        (row | {"trade_id": None} for row in original["results"]), key=lambda row: row["isin"]
+    )
+    assert saved == original | {"results": expected_rows}
+
+    new_position = await add(api, ws_id, headers, isin=UNKNOWN, revision=revision + 1)
+    assert new_position.status_code == 201
+    assert new_position.json()["last_calculation_id"] is None
+    assert (await api.get(url)).json()["last_calculation_id"] is None
+
+    new_run = await calculate(api, ws_id, headers, revision + 2)
+    assert new_run.status_code == 201
+    assert new_run.json()["status"] == "failed"
+    assert (await api.get(url)).json()["last_calculation_id"] == new_run.json()["id"]
+
+
+async def test_clearing_empty_portfolio_hides_previous_result(api, market_in_db, sources):
+    ws_id, headers, revision = await workspace_with(api, (FIXED, 1))
+    original = (await calculate(api, ws_id, headers, revision)).json()
+    trade_id = original["results"][0]["trade_id"]
+
+    deleted = await api.delete(
+        trades_url(ws_id, trade_id), params={"expected_revision": revision}, headers=headers
+    )
+    assert deleted.json()["trades"] == []
+    assert deleted.json()["last_calculation_id"] == original["id"]
+
+    cleared = await api.delete(
+        trades_url(ws_id), params={"expected_revision": revision + 1}, headers=headers
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["revision"] == revision + 2
+    assert cleared.json()["trades"] == []
+    assert cleared.json()["last_calculation_id"] is None
+    assert (await api.get(f"/api/v1/calculations/{original['id']}")).status_code == 200
+
+
 async def test_partial_result_has_no_total(api, market_in_db, sources):
     ws_id, h, rev = await workspace_with(api, (FIXED, 100), (UNKNOWN, 1))
     calc = (await calculate(api, ws_id, h, rev)).json()
@@ -545,6 +611,30 @@ async def test_workspace_changed_during_external_request(api, sources, engine):
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM calculation_runs")).scalar_one() == 0
         assert conn.execute(text("SELECT count(*) FROM instruments")).scalar_one() == 0
+
+
+async def test_clearing_portfolio_rejects_calculation_already_waiting_for_source(
+    api, sources, monkeypatch
+):
+    market, _ = sources
+    ws_id, headers, revision = await workspace_with(api, (NEW_BOND, 1))
+    fetch_snapshot = market.get_snapshot
+
+    async def clear_while_fetching(isin, valuation_date):
+        cleared = await api.delete(
+            trades_url(ws_id), params={"expected_revision": revision}, headers=headers
+        )
+        assert cleared.status_code == 200 and cleared.json()["last_calculation_id"] is None
+        return await fetch_snapshot(isin, valuation_date)
+
+    monkeypatch.setattr(market, "get_snapshot", clear_while_fetching)
+    response = await calculate(api, ws_id, headers, revision)
+    assert (response.status_code, response.json()["code"]) == (409, "REVISION_CONFLICT")
+    workspace = (await api.get(f"/api/v1/workspaces/{ws_id}")).json()
+    assert workspace["revision"] == revision + 1
+    assert workspace["trades"] == [] and workspace["last_calculation_id"] is None
+    history = await api.get(f"/api/v1/workspaces/{ws_id}/calculations")
+    assert history.json() == {"items": [], "total": 0}
 
 
 async def test_empty_workspace(api, sources):

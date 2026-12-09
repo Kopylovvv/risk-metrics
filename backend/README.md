@@ -72,6 +72,7 @@ psycopg в async-режиме не работает, и `/health/ready` отве
 | POST | `/api/v1/workspaces/{id}/trades` | добавить сделку `{isin, quantity, expected_revision}` |
 | PATCH | `/api/v1/workspaces/{id}/trades/{trade_id}` | изменить `isin` и/или `quantity` (+ `expected_revision`) |
 | DELETE | `/api/v1/workspaces/{id}/trades/{trade_id}?expected_revision=N` | удалить сделку |
+| DELETE | `/api/v1/workspaces/{id}/trades?expected_revision=N` | очистить список сделок и текущий результат, сохранив историю расчётов |
 | POST | `/api/v1/workspaces/{id}/calculations` | расчёт DV01 `{expected_revision, valuation_date?}` (дата не позже сегодня), результат сохраняется |
 | GET | `/api/v1/calculations/{id}` | сохранённый расчёт с входами на его момент |
 | GET | `/api/v1/workspaces/{id}/calculations?limit=&offset=` | история расчётов набора, новые сверху |

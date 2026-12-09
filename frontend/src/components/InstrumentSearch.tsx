@@ -45,7 +45,7 @@ export default function InstrumentSearch({
   const options = useRef<HTMLUListElement>(null);
 
   const query = value.trim().replace(/\s+/g, ' ');
-  const canSearch = query.length >= 2 || (query.length === 0 && currencies.length > 0);
+  const canSearch = query.length >= 2;
   const showResults = open && !disabled && canSearch;
   const current = result?.query === query && result.currencies === currencies ? result : null;
   const items = showResults ? current?.items ?? [] : [];
@@ -78,24 +78,27 @@ export default function InstrumentSearch({
     setActiveIndex(-1);
   }
 
+  function close() {
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
   function toggleCurrency(code: string) {
+    close();
     setCurrencies((selected) => selected.includes(code)
       ? selected.filter((item) => item !== code)
       : [...selected, code]);
-    show();
   }
 
   function choose(item: InstrumentSearchItem) {
-    setOpen(false);
-    setActiveIndex(-1);
+    close();
     onSelect(item);
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Escape' && showResults) {
       event.preventDefault();
-      setOpen(false);
-      setActiveIndex(-1);
+      close();
       return;
     }
 
@@ -127,8 +130,7 @@ export default function InstrumentSearch({
       className="relative"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
-        setOpen(false);
-        setActiveIndex(-1);
+        close();
         onBlur(value);
       }}
     >
@@ -153,6 +155,7 @@ export default function InstrumentSearch({
           maxLength={64}
           value={value}
           onFocus={show}
+          onClick={show}
           onChange={(event) => {
             show();
             onChange(event.target.value);
@@ -177,7 +180,7 @@ export default function InstrumentSearch({
           {selected.shortName || selected.name}
         </p>
       )}
-      <div role="group" aria-label="Валюта облигации" className="mt-2">
+      <div role="group" aria-label="Валюта облигации" className="mt-2" onFocus={close}>
         <div className="flex items-center justify-between gap-1">
           <span className="text-[11px] text-slate-400">Валюты</span>
           {currencies.length === 0 && <span className="text-[11px] text-slate-400">Все</span>}
@@ -193,6 +196,7 @@ export default function InstrumentSearch({
                 title={`${name} (${code})`}
                 aria-pressed={pressed}
                 disabled={disabled}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleCurrency(code)}
                 className={`inline-grid h-10 w-10 cursor-pointer place-items-center rounded-md border text-sm leading-none
                   transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400
