@@ -11,7 +11,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import TypeVar
 
@@ -32,7 +32,7 @@ from app.db import (
 )
 from app.enums import Provider, RowErrorCode, RowStatus, RunStatus
 from app.observability import calculation_stage, error_type, observe_calculation, observe_source
-from app.services.market import latest_rates, latest_snapshots
+from app.services.market import latest_rates_for_dates, latest_snapshots
 from app.services.workspaces import RevisionConflict
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,9 @@ MEASURE_CODE = "DV01"
 # v2: CFV считается по цене с НКД (в v1 НКД не входил)
 METHODOLOGY_VERSION = "dv01-v2"
 BASE_CURRENCY = "RUB"
+# данные старше 14 календарных дней до целевой даты не используются (ни от источника, ни из БД)
+MAX_SNAPSHOT_AGE_DAYS = 14
+MAX_FX_AGE_DAYS = 14
 
 
 class WorkspaceEmpty(Exception):
@@ -70,27 +73,47 @@ class _Market:
     snapshot: MarketDataSnapshot | None = None  # последний снимок из БД
     new_snapshot: contracts.MarketSnapshot | None = None  # пришёл от источника
     error: RowErrorCode | None = None
+    fallback: bool = False  # источник не ответил, взят ранее сохранённый снимок
+
+    @property
+    def effective_snapshot(self) -> MarketDataSnapshot | contracts.MarketSnapshot | None:
+        if self.new_snapshot is None:
+            return self.snapshot
+        if self.snapshot is None or self.new_snapshot.data_as_of >= self.snapshot.data_as_of:
+            return self.new_snapshot
+        return self.snapshot
 
     @property
     def currency(self) -> str | None:
-        source = self.new_snapshot or self.snapshot
+        source = self.effective_snapshot
         return source.currency if source else None
+
+    @property
+    def target_fx_date(self) -> date | None:
+        """Целевая дата курса ЦБ: дата котировки выбранного снимка бумаги"""
+        source = self.effective_snapshot
+        return source.data_as_of if source else None
 
 
 @dataclass
 class _Fx:
-    """Курс одной валюты: из БД, от источника или ошибка"""
+    """Курс одной пары (валюта, целевая дата): из БД, от источника или ошибка"""
 
     rate: FxRate | None = None
     new_rate: contracts.FxRate | None = None
     error: RowErrorCode | None = None
+    fallback: bool = False  # источник курсов не ответил, взят ранее сохранённый курс
 
 
 @dataclass
 class _Prepared:
     trades: list[_TradeInput]
     markets: dict[str, _Market]
-    rates: dict[str, _Fx] = field(default_factory=dict)
+    rates: dict[tuple[str, date], _Fx] = field(default_factory=dict)
+
+
+def _is_fresh(actual: date, target: date, max_age_days: int) -> bool:
+    return target - actual <= timedelta(days=max_age_days)
 
 
 async def run_calculation(
@@ -109,9 +132,11 @@ async def run_calculation(
     started = time.perf_counter()
     try:
         with calculation_stage("read"):
-            prepared = await _read_inputs(db, workspace, expected_revision, valuation_date)
+            prepared = await _read_inputs(db, workspace, expected_revision, valuation_date, market)
         with calculation_stage("sources"):
-            await _fetch_missing(prepared, valuation_date, market, fx)
+            await _fetch_missing_markets(prepared, valuation_date, market)
+            await _read_fx_rates(db, prepared, fx)
+            await _fetch_missing_fx(prepared, fx)
         with calculation_stage("write"):
             run_id, status, rows = await _save(
                 db, workspace, expected_revision, valuation_date, prepared, calc
@@ -130,7 +155,11 @@ async def run_calculation(
 
 
 async def _read_inputs(
-    db: AsyncSession, workspace: Workspace, expected_revision: int, valuation_date: date
+    db: AsyncSession,
+    workspace: Workspace,
+    expected_revision: int,
+    valuation_date: date,
+    market: contracts.MarketDataProvider,
 ) -> _Prepared:
     if workspace.revision != expected_revision:
         raise RevisionConflict
@@ -145,31 +174,32 @@ async def _read_inputs(
     instruments = {
         i.isin: i for i in await db.scalars(select(Instrument).where(Instrument.isin.in_(isins)))
     }
-    snapshots = await latest_snapshots(db, (i.id for i in instruments.values()), valuation_date)
+    snapshots = await latest_snapshots(
+        db,
+        (i.id for i in instruments.values()),
+        valuation_date,
+        provider=getattr(market, "provider", None),
+        max_age_days=MAX_SNAPSHOT_AGE_DAYS,
+    )
     markets = {}
     for isin in isins:
         instrument = instruments.get(isin)
         snapshot = snapshots.get(instrument.id) if instrument else None
         markets[isin] = _Market(instrument=instrument, snapshot=snapshot)
 
-    currencies = {m.currency for m in markets.values()} - {None, BASE_CURRENCY}
-    rates = {
-        cur: _Fx(rate=rate)
-        for cur, rate in (await latest_rates(db, currencies, valuation_date)).items()
-    }
     await db.commit()  # конец чтения: дальше могут быть долгие внешние запросы
-    return _Prepared(trades, markets, rates)
+    return _Prepared(trades, markets)
 
 
 # --- шаг 2: внешние источники (транзакции нет) ------------------------------------
 
 
-async def _fetch_missing(
+async def _fetch_missing_markets(
     prepared: _Prepared,
     valuation_date: date,
     market: contracts.MarketDataProvider,
-    fx: contracts.FxRateProvider,
 ) -> None:
+    source = getattr(market, "provider", None)
     for isin, m in prepared.markets.items():
         if m.instrument is None:
             try:
@@ -185,7 +215,6 @@ async def _fetch_missing(
                 continue
         # снимок этого источника за дату оценки уже есть в БД: повторно не спрашиваем
         # (у заглушки источника нет, тогда подходит любой сохранённый снимок за эту дату)
-        source = getattr(market, "provider", None)
         if (
             m.snapshot is not None
             and m.snapshot.data_as_of == valuation_date
@@ -193,7 +222,7 @@ async def _fetch_missing(
         ):
             continue
         try:
-            m.new_snapshot = await _ask(
+            snap = await _ask(
                 market.get_snapshot(isin, valuation_date),
                 source=market_source(market),
                 operation="snapshot",
@@ -203,19 +232,31 @@ async def _fetch_missing(
                 isin=isin,
             )
         except contracts.MarketDataError as exc:
-            # источник не ответил: берём последний сохранённый снимок (его дата есть в ответе)
-            if m.snapshot is None or (source is not None and m.snapshot.provider != source):
+            # запасной снимок из БД берётся только при отказе источника и в пределах 14 дней
+            if (
+                exc.code == RowErrorCode.PROVIDER_UNAVAILABLE
+                and m.snapshot is not None
+                and (source is None or m.snapshot.provider == source)
+            ):
+                m.fallback = True
+            else:
                 m.error = exc.code
+            continue
+        if not _is_fresh(snap.data_as_of, valuation_date, MAX_SNAPSHOT_AGE_DAYS):
+            m.error = RowErrorCode.MISSING_MARKET_DATA
+            continue
+        m.new_snapshot = snap
 
     # The former demo catalog assigned RUB to the real USD ISIN RU000A105A95.
     # Refresh explicitly demo metadata from MOEX; historical snapshots/results stay frozen.
     # This also covers a MOEX snapshot cached by an earlier, failed calculation.
-    if getattr(market, "provider", None) == Provider.MOEX:
+    if source == Provider.MOEX:
         for isin, m in prepared.markets.items():
-            snapshot = m.new_snapshot or m.snapshot
+            snapshot = m.effective_snapshot
             if (
                 m.error is None
                 and m.instrument is not None
+                and m.instrument.name
                 and m.instrument.name.startswith("ДЕМО ")
                 and snapshot is not None
                 and snapshot.provider == Provider.MOEX
@@ -231,34 +272,77 @@ async def _fetch_missing(
                 except contracts.MarketDataError as exc:
                     m.error = exc.code
 
-    for currency in {m.currency for m in prepared.markets.values() if not m.error}:
-        if currency in (None, BASE_CURRENCY):
+
+def _fx_targets(prepared: _Prepared) -> set[tuple[str, date]]:
+    """Уникальные пары (валюта номинала, дата котировки) для нерублёвых бумаг без ошибок"""
+    targets: set[tuple[str, date]] = set()
+    for m in prepared.markets.values():
+        if m.error is not None:
             continue
-        known = prepared.rates.setdefault(currency, _Fx())
-        fx_source = getattr(fx, "source", None)
+        currency = m.currency
+        target_date = m.target_fx_date
+        if currency not in (None, BASE_CURRENCY) and target_date is not None:
+            targets.add((currency, target_date))
+    return targets
+
+
+async def _read_fx_rates(
+    db: AsyncSession, prepared: _Prepared, fx: contracts.FxRateProvider
+) -> None:
+    """Короткое чтение курсов из БД строго по датам котировок выбранных снимков"""
+    targets = _fx_targets(prepared)
+    if not targets:
+        return
+    found = await latest_rates_for_dates(
+        db,
+        targets,
+        source=getattr(fx, "source", None),
+        max_age_days=MAX_FX_AGE_DAYS,
+    )
+    prepared.rates = {key: _Fx(rate=rate) for key, rate in found.items()}
+    await db.commit()  # транзакция закрыта до сетевых запросов к ЦБ
+
+
+async def _fetch_missing_fx(prepared: _Prepared, fx: contracts.FxRateProvider) -> None:
+    fx_source = getattr(fx, "source", None)
+    for currency, target_date in _fx_targets(prepared):
+        known = prepared.rates.setdefault((currency, target_date), _Fx())
         if (
             known.rate is not None
-            and known.rate.rate_date == valuation_date
+            and known.rate.rate_date == target_date
             and (fx_source is None or known.rate.source == fx_source)
         ):
             continue
         try:
-            known.new_rate = await _ask(
-                fx.get_rate_to_rub(currency, valuation_date),
+            rate = await _ask(
+                fx.get_rate_to_rub(currency, target_date),
                 source=fx_source_name(fx),
                 operation="fx_rate",
-                valid=lambda rate, currency=currency: (
+                valid=lambda rate, currency=currency, target_date=target_date: (
                     rate.currency == currency
-                    and rate.rate_date <= valuation_date
+                    and rate.rate_date <= target_date
                     and rate.rate_to_rub > 0
                 ),
                 currency=currency,
             )
         except contracts.MarketDataError as exc:
-            # источник курсов не ответил: берём последний сохранённый курс (его дата в ответе)
-            if known.rate is None or (fx_source is not None and known.rate.source != fx_source):
+            code = _fx_error(exc.code)
+            # запасной курс из БД берётся только при отказе источника курсов и в пределах 14 дней
+            if (
+                code == RowErrorCode.FX_PROVIDER_UNAVAILABLE
+                and known.rate is not None
+                and (fx_source is None or known.rate.source == fx_source)
+            ):
+                known.fallback = True
+            else:
                 known.rate = None
-                known.error = _fx_error(exc.code)
+                known.error = code
+            continue
+        if not _is_fresh(rate.rate_date, target_date, MAX_FX_AGE_DAYS):
+            known.rate = None
+            known.error = RowErrorCode.MISSING_FX_RATE
+            continue
+        known.new_rate = rate
 
 
 def market_source(market: contracts.MarketDataProvider) -> str:
@@ -448,8 +532,8 @@ async def _save_snapshots(db: AsyncSession, markets: dict[str, _Market]) -> None
             m.snapshot = saved
 
 
-async def _save_rates(db: AsyncSession, rates: dict[str, _Fx]) -> None:
-    for currency, fx in rates.items():
+async def _save_rates(db: AsyncSession, rates: dict[tuple[str, date], _Fx]) -> None:
+    for (currency, _target_date), fx in rates.items():
         new = fx.new_rate
         if new is None:
             continue
@@ -468,7 +552,13 @@ def _result_row(
     trade: _TradeInput, prepared: _Prepared, calc: contracts.RiskCalculator
 ) -> CalculationResult:
     """Строка результата: копия входов сделки + подставленные параметры + DV01 или ошибка"""
-    row = CalculationResult(trade_id=trade.id, input_isin=trade.isin, input_quantity=trade.quantity)
+    row = CalculationResult(
+        trade_id=trade.id,
+        input_isin=trade.isin,
+        input_quantity=trade.quantity,
+        market_data_fallback=False,
+        fx_rate_fallback=False,
+    )
 
     def failed(code: RowErrorCode) -> CalculationResult:
         row.status, row.error_code = RowStatus.FAILED, code.value
@@ -480,6 +570,7 @@ def _result_row(
     snap = m.snapshot
     row.market_data_snapshot_id = snap.id
     row.snapshot = snap
+    row.market_data_fallback = m.fallback
     if snap.nominal is None or snap.price_pct is None or snap.accrued_interest is None:
         return failed(RowErrorCode.MISSING_MARKET_DATA)
     if m.instrument is not None and snap.currency != m.instrument.currency:
@@ -488,11 +579,15 @@ def _result_row(
     if snap.currency == BASE_CURRENCY:
         rate = Decimal(1)  # для рублёвой бумаги курс не нужен, fx_rate_id остаётся NULL
     else:
-        fx = prepared.rates.get(snap.currency) or _Fx(error=RowErrorCode.MISSING_FX_RATE)
+        fx = prepared.rates.get((snap.currency, snap.data_as_of)) or _Fx(
+            error=RowErrorCode.MISSING_FX_RATE
+        )
         if fx.rate is None:
             return failed(fx.error or RowErrorCode.MISSING_FX_RATE)
         rate = fx.rate.rate_to_rub
         row.fx_rate_id = fx.rate.id
+        row.fx_rate = fx.rate
+        row.fx_rate_fallback = fx.fallback
 
     row.nominal_used, row.price_pct_used, row.fx_rate_used = snap.nominal, snap.price_pct, rate
     row.accrued_interest_used = snap.accrued_interest

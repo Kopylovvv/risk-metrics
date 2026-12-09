@@ -160,7 +160,7 @@ async def test_unexpected_error_is_500_with_request_id_and_stage(api, engine, lo
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         ws_id, h, rev = await workspace_with(client, (FIXED, 1))
-        r = await calculate(client, ws_id, h, rev, valuation_date=None)
+        r = await calculate(client, ws_id, h, rev)
     assert (r.status_code, r.json()["code"]) == (500, "INTERNAL_ERROR")
     rid = r.json()["request_id"]
     assert r.headers["X-Request-ID"] == rid

@@ -46,10 +46,13 @@ INDEX, TOTAL, PAGESIZE, следующая страница по парамет�
 
 import logging
 import re
+import ssl
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import cache
+from pathlib import Path
 from typing import Any, NoReturn
 
 import httpx
@@ -84,6 +87,32 @@ YIELD_COLUMNS = (
 )
 
 Row = dict[str, Any]
+
+
+@cache
+def _iss_tls_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=Path(__file__).with_name("russian_trusted_root_ca.pem"))
+    return context
+
+
+def iss_client(
+    base_url: str,
+    timeout: float,
+    transport: httpx.AsyncBaseTransport | None,
+    *,
+    follow_redirects: bool = False,
+) -> httpx.AsyncClient:
+    official_iss = base_url == ISS_URL
+    return httpx.AsyncClient(
+        base_url=base_url,
+        timeout=timeout,
+        transport=transport,
+        headers={"User-Agent": USER_AGENT},
+        verify=_iss_tls_context() if official_iss else True,
+        # Дополнительный CA предназначен для одного HTTPS-адреса ISS.
+        follow_redirects=follow_redirects and not official_iss,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,12 +350,7 @@ class MoexMarketData:
     # --- HTTP и формат ISS ---------------------------------------------------------------
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            base_url=self._base_url,
-            timeout=TIMEOUT_SECONDS,
-            transport=self._transport,
-            headers={"User-Agent": USER_AGENT},
-        )
+        return iss_client(self._base_url, TIMEOUT_SECONDS, self._transport)
 
     async def _table(
         self, client: httpx.AsyncClient, path: str, block: str, params: dict[str, str]

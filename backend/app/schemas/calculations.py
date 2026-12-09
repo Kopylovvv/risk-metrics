@@ -1,25 +1,37 @@
 """Запуск расчёта DV01 и результат"""
 
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.enums import Provider, RowErrorCode, RowStatus, RunStatus
+from app.market_date import market_today
 from app.schemas.common import DecimalStr
+
+MissingMarketField = Literal[
+    "quote",
+    "nominal",
+    "price_pct",
+    "accrued_interest",
+    "duration_mod",
+    "convexity",
+    "coupon_frequency",
+]
 
 
 class CalculationRequest(BaseModel):
     expected_revision: int = Field(ge=0)
     valuation_date: date | None = Field(
-        None, description="Дата оценки, не позже сегодняшней; по умолчанию сегодня"
+        None, description="Дата оценки, не позже сегодняшней; по умолчанию сегодня по Москве"
     )
 
     @field_validator("valuation_date")
     @classmethod
     def _not_in_future(cls, value: date | None) -> date | None:
         # рыночных данных из будущего не бывает: такой расчёт ничего не значит
-        if value is not None and value > date.today():
+        if value is not None and value > market_today():
             raise ValueError("Дата оценки не может быть позже сегодняшней")
         return value
 
@@ -38,6 +50,14 @@ class CalculationRowOut(BaseModel):
     quantity: int
     status: RowStatus
     error_code: RowErrorCode | None = None
+    missing_market_fields: list[MissingMarketField] = Field(
+        default_factory=list,
+        description=(
+            "Недостающие поля сохранённого снимка при MISSING_MARKET_DATA. Значение quote "
+            "означает, что подходящая котировка не была получена. Список пуст для других ошибок "
+            "и когда по снимку нельзя определить причину."
+        ),
+    )
     # происхождение данных: что и на какую дату подставлено в формулу
     provider: Provider | None = Field(
         None, description="Источник цены, НКД, дюрации: moex; test для контрольного набора"
@@ -49,6 +69,16 @@ class CalculationRowOut(BaseModel):
     )
     fx_source: str | None = Field(
         None, description="Источник курса: cbr или demo; null для рублёвой бумаги (курс = 1)"
+    )
+    market_data_fallback: bool | None = Field(
+        None,
+        description="true: источник рыночных данных не ответил, взят ранее сохранённый снимок "
+        "(его дата в data_as_of); null в расчётах до появления признака",
+    )
+    fx_rate_fallback: bool | None = Field(
+        None,
+        description="true: источник курсов не ответил, взят ранее сохранённый курс "
+        "(его дата в fx_rate_date); null в расчётах до появления признака",
     )
     fx_rate_date: date | None = Field(
         None, description="Дата, на которую установлен курс; null для рублёвой бумаги"
@@ -103,12 +133,15 @@ class CalculationOut(BaseModel):
                             "quantity": 100,
                             "status": "success",
                             "error_code": None,
+                            "missing_market_fields": [],
                             "provider": "moex",
                             "data_as_of": "2026-10-12",
                             "currency": "RUB",
                             "settlement_currency": "RUB",
                             "fx_source": None,
                             "fx_rate_date": None,
+                            "market_data_fallback": False,
+                            "fx_rate_fallback": False,
                             "nominal_used": "1000",
                             "price_pct_used": "95",
                             "accrued_interest_used": "12.5",
@@ -124,12 +157,15 @@ class CalculationOut(BaseModel):
                             "quantity": -10,
                             "status": "success",
                             "error_code": None,
+                            "missing_market_fields": [],
                             "provider": "moex",
                             "data_as_of": "2026-10-12",
                             "currency": "USD",
                             "settlement_currency": "RUB",
                             "fx_source": "cbr",
                             "fx_rate_date": "2026-10-12",
+                            "market_data_fallback": False,
+                            "fx_rate_fallback": False,
                             "nominal_used": "1000",
                             "price_pct_used": "98.5",
                             "accrued_interest_used": "10.25",
@@ -145,12 +181,15 @@ class CalculationOut(BaseModel):
                             "quantity": 50,
                             "status": "failed",
                             "error_code": "MISSING_MARKET_DATA",
+                            "missing_market_fields": ["quote"],
                             "provider": None,
                             "data_as_of": None,
                             "currency": None,
                             "settlement_currency": None,
                             "fx_source": None,
                             "fx_rate_date": None,
+                            "market_data_fallback": False,
+                            "fx_rate_fallback": False,
                             "nominal_used": None,
                             "price_pct_used": None,
                             "accrued_interest_used": None,

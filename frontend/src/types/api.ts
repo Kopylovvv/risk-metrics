@@ -13,6 +13,13 @@ export interface Instrument {
   provider: string | null;
 }
 
+export interface InstrumentSearchItem {
+  isin: string;
+  name: string;
+  shortName: string | null;
+  currency: string | null;
+}
+
 export interface Trade {
   id: string;
   isin: string;
@@ -35,18 +42,31 @@ export interface WorkspaceCreated extends Workspace {
   csrfToken: string;
 }
 
+export type MissingMarketField =
+  | 'quote'
+  | 'nominal'
+  | 'price_pct'
+  | 'accrued_interest'
+  | 'duration_mod'
+  | 'convexity'
+  | 'coupon_frequency';
+
 export interface CalculationRow {
   tradeId: string | null;
   isin: string;
   quantity: number;
   status: 'success' | 'failed';
   errorCode: string | null;
+  missingMarketFields?: MissingMarketField[];
   provider: string | null;
   dataAsOf: string | null;
   currency: string | null;
   settlementCurrency: string | null;
   fxSource: string | null;
   fxRateDate: string | null;
+  // источник не ответил, взяты ранее сохранённые данные; null в старых расчётах
+  marketDataFallback: boolean | null;
+  fxRateFallback: boolean | null;
   nominalUsed: string | null;
   pricePctUsed: string | null;
   accruedInterestUsed: string | null;
@@ -70,6 +90,20 @@ export interface CalculationResult {
   results: CalculationRow[];
   createdAt: string;
   completedAt: string | null;
+}
+
+export type CalculationSummary = Pick<CalculationResult,
+  'id' | 'workspaceRevision' | 'valuationDate' | 'status' | 'totalValue' | 'currency'
+  | 'methodologyVersion' | 'createdAt' | 'completedAt'
+> & {
+  positions: number;
+  failedPositions: number;
+  isCurrent: boolean;
+};
+
+export interface CalculationHistoryPage {
+  items: CalculationSummary[];
+  total: number;
 }
 
 export interface ApiErrorDetail {

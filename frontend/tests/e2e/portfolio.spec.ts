@@ -123,8 +123,10 @@ test.describe('Основной пользовательский сценари�
     await expect(page.locator('text=Итог не рассчитан: по части сделок нет результата')).toBeVisible();
     // Блок суммарного CFV должен быть скрыт при partial
     await expect(page.locator('text=Справедливая стоимость позиции (CurrentFairValue)')).not.toBeVisible();
-    // В таблице должна быть строка с ошибкой "Нет данных"
-    await expect(page.locator('table')).toContainText('Нет данных');
+    const failedRow = page.getByRole('row').filter({ hasText: 'RU000A0JX0J2' });
+    const missingRiskInputs = 'Для расчёта DV01 не хватает модифицированной дюрации и выпуклости.';
+    await expect(failedRow.getByText('Нет данных', { exact: true })).toBeVisible();
+    await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
 
     // 9. Восстановление состояния после перезагрузки страницы (F5)
     await page.reload();
@@ -137,5 +139,6 @@ test.describe('Основной пользовательский сценари�
     // Результат последнего расчёта восстановился (partial и сообщение об ошибке)
     await expect(page.locator('text=Частичный расчёт')).toBeVisible();
     await expect(page.locator('text=Итог не рассчитан: по части сделок нет результата')).toBeVisible();
+    await expect(failedRow.getByText(missingRiskInputs, { exact: true })).toBeVisible();
   });
 });

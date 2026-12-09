@@ -1,17 +1,20 @@
 """Расчёт DV01 через API: от сделок до сохранённого результата, история расчётов"""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app import contracts
 from app.api.deps import get_fx_rates, get_market_data, get_risk_calculator
 from app.contracts import Dv01Input
-from app.enums import CouponType, Provider, RowErrorCode
+from app.db import CalculationResult, CalculationRun, MarketDataSnapshot
+from app.enums import CouponType, Provider, RowErrorCode, RowStatus, RunStatus
+from app.market_date import market_today
 from app.risk_core import calc_dv01
 from tests.test_api_trades import add, open_workspace, second_client, trades_url
 
@@ -107,7 +110,7 @@ class FakeMarket:
     def __init__(self, on_call=None):
         self.calls: list[str] = []
         self.on_call = on_call  # проверка во время «внешнего запроса»
-        self.mode = "ok"  # crash: адаптер падает; future: данные позже даты оценки
+        self.mode = "ok"
 
     async def get_instrument(self, isin: str) -> contracts.InstrumentInfo:
         self.calls.append(f"instrument:{isin}")
@@ -121,6 +124,8 @@ class FakeMarket:
         self.calls.append(f"snapshot:{isin}")
         if self.mode == "crash":
             raise TimeoutError("источник не ответил")
+        if self.mode == "missing":
+            raise contracts.MarketDataError(RowErrorCode.MISSING_MARKET_DATA)
         if self.mode == "future":
             as_of = date(2030, 1, 1)
         if isin != NEW_BOND:
@@ -343,9 +348,16 @@ async def test_old_snapshot_is_used_when_source_is_down(api, sources, engine):
 
 
 @pytest.mark.parametrize(
-    ("mode", "code"), [("crash", "PROVIDER_UNAVAILABLE"), ("future", "INCOMPATIBLE_MARKET_DATA")]
+    ("mode", "code", "missing_fields"),
+    [
+        ("crash", "PROVIDER_UNAVAILABLE", []),
+        ("future", "INCOMPATIBLE_MARKET_DATA", []),
+        ("missing", "MISSING_MARKET_DATA", ["quote"]),
+    ],
 )
-async def test_bad_source_answer_becomes_row_error(api, sources, engine, mode, code):
+async def test_bad_source_answer_becomes_row_error(
+    api, sources, engine, mode, code, missing_fields
+):
     market, _ = sources
     market.mode = mode
     ws_id, h, rev = await workspace_with(api, (NEW_BOND, 1))
@@ -353,6 +365,7 @@ async def test_bad_source_answer_becomes_row_error(api, sources, engine, mode, c
     assert r.status_code == 201  # не 500
     row = r.json()["results"][0]
     assert (row["status"], row["error_code"]) == ("failed", code)
+    assert row["missing_market_fields"] == missing_fields
     with engine.connect() as conn:  # чужие данные не сохранены
         assert conn.execute(text("SELECT count(*) FROM market_data_snapshots")).scalar_one() == 0
 
@@ -365,19 +378,86 @@ async def test_snapshot_after_valuation_date_is_ignored(api, sources, engine):
 
 
 @pytest.mark.parametrize(
-    ("snapshot", "code"),
+    ("snapshot", "code", "missing_fields"),
     [
-        ({"duration_mod": None}, "MISSING_MARKET_DATA"),  # фикс. купон без дюрации
-        ({"price_pct": None}, "MISSING_MARKET_DATA"),
-        ({"accrued_interest": None}, "MISSING_MARKET_DATA"),  # 0 вместо НКД не подставляем
-        ({"currency": "EUR"}, "INCOMPATIBLE_MARKET_DATA"),  # в справочнике RUB
+        (
+            {"duration_mod": None, "convexity": None},
+            "MISSING_MARKET_DATA",
+            ["duration_mod", "convexity"],
+        ),
+        (
+            {"coupon_type": "zero", "convexity": None},
+            "MISSING_MARKET_DATA",
+            ["convexity"],
+        ),
+        (
+            {
+                "coupon_type": "floating",
+                "duration_mod": None,
+                "convexity": None,
+                "coupon_frequency": None,
+            },
+            "MISSING_MARKET_DATA",
+            ["coupon_frequency"],
+        ),
+        (
+            {"nominal": None, "price_pct": None, "accrued_interest": None},
+            "MISSING_MARKET_DATA",
+            ["nominal", "price_pct", "accrued_interest"],
+        ),
+        ({"price_pct": None}, "MISSING_MARKET_DATA", ["price_pct"]),
+        ({"accrued_interest": None}, "MISSING_MARKET_DATA", ["accrued_interest"]),
+        ({"currency": "EUR", "duration_mod": None}, "INCOMPATIBLE_MARKET_DATA", []),
     ],
 )
-async def test_row_errors_from_market_data(api, sources, engine, snapshot, code):
-    insert_snapshot(engine, insert_instrument(engine, FIXED), **snapshot)
+async def test_row_errors_from_market_data(api, sources, engine, snapshot, code, missing_fields):
+    instrument_id = insert_instrument(engine, FIXED)
+    insert_snapshot(engine, instrument_id, **snapshot)
     ws_id, h, rev = await workspace_with(api, (FIXED, 100))
-    row = (await calculate(api, ws_id, h, rev)).json()["results"][0]
+    original = (await calculate(api, ws_id, h, rev)).json()
+    row = original["results"][0]
     assert (row["status"], row["error_code"], row["metric_value"]) == ("failed", code, None)
+    assert row["missing_market_fields"] == missing_fields
+
+    insert_snapshot(engine, instrument_id, data_as_of=DAY + timedelta(days=1))
+    historical = await api.get(f"/api/v1/calculations/{original['id']}")
+    assert historical.status_code == 200
+    assert historical.json() == original
+
+
+async def test_historical_v1_failure_only_reports_inputs_used_by_v1(api, engine):
+    insert_snapshot(
+        engine, insert_instrument(engine, FIXED), accrued_interest=None, duration_mod=None
+    )
+    ws_id, _, revision = await workspace_with(api, (FIXED, 1))
+    run_id = uuid.uuid4()
+    with Session(engine) as session:
+        snapshot = session.scalar(select(MarketDataSnapshot))
+        session.add(
+            CalculationRun(
+                id=run_id,
+                workspace_id=uuid.UUID(ws_id),
+                workspace_revision=revision,
+                measure_code="DV01",
+                methodology_version="dv01-v1",
+                valuation_date=DAY,
+                status=RunStatus.FAILED,
+                results=[
+                    CalculationResult(
+                        input_isin=FIXED,
+                        input_quantity=1,
+                        snapshot=snapshot,
+                        status=RowStatus.FAILED,
+                        error_code=RowErrorCode.MISSING_MARKET_DATA,
+                    )
+                ],
+            )
+        )
+        session.commit()
+
+    historical = await api.get(f"/api/v1/calculations/{run_id}")
+    assert historical.status_code == 200
+    assert historical.json()["results"][0]["missing_market_fields"] == ["duration_mod"]
 
 
 async def test_zero_accrued_interest_is_valid(api, sources, engine):
@@ -386,6 +466,7 @@ async def test_zero_accrued_interest_is_valid(api, sources, engine):
     ws_id, h, rev = await workspace_with(api, (FIXED, 100))
     row = (await calculate(api, ws_id, h, rev)).json()["results"][0]
     assert row["status"] == "success" and Decimal(row["current_fair_value"]) == Decimal("95000")
+    assert row["missing_market_fields"] == []
 
 
 async def test_missing_fx_rate(api, sources, engine):
@@ -393,6 +474,7 @@ async def test_missing_fx_rate(api, sources, engine):
     ws_id, h, rev = await workspace_with(api, (USD_BOND, 1))
     row = (await calculate(api, ws_id, h, rev)).json()["results"][0]
     assert row["error_code"] == "MISSING_FX_RATE"
+    assert row["missing_market_fields"] == []
 
     _, fx = sources
     fx.rates["USD"] = "90"  # источник курсов ответил: курс сохраняется и используется
@@ -402,16 +484,17 @@ async def test_missing_fx_rate(api, sources, engine):
 
 async def test_valuation_date_in_future_is_rejected(api, market_in_db, sources):
     ws_id, h, rev = await workspace_with(api, (FIXED, 1))
-    tomorrow = date.fromordinal(date.today().toordinal() + 1)
+    tomorrow = market_today() + timedelta(days=1)
     r = await calculate(api, ws_id, h, rev, valuation_date=tomorrow)
     assert (r.status_code, r.json()["details"][0]["field"]) == (422, "body.valuation_date")
 
 
 async def test_valuation_date_defaults_to_today(api, sources, engine):
-    insert_snapshot(engine, insert_instrument(engine, FIXED), data_as_of=date.today())
+    today = market_today()
+    insert_snapshot(engine, insert_instrument(engine, FIXED), data_as_of=today)
     ws_id, h, rev = await workspace_with(api, (FIXED, 1))
     calc = (await calculate(api, ws_id, h, rev, valuation_date=None)).json()
-    assert calc["valuation_date"] == date.today().isoformat()
+    assert calc["valuation_date"] == today.isoformat()
 
 
 # --- транзакции и revision -------------------------------------------------------------

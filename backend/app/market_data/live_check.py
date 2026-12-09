@@ -15,6 +15,7 @@ from datetime import date
 
 from app.contracts import MarketDataError
 from app.market_data import CbrFxRates, MoexMarketData
+from app.market_date import market_today
 
 DEFAULT_ISINS = ("RU000A1038V6", "RU000A105A95")  # ОФЗ 26238 (RUB), ГазКЗ-34Д (USD)
 
@@ -28,7 +29,7 @@ async def check(isin: str, as_of: date) -> bool:
         snapshot = await market.get_snapshot(isin, as_of)
         for field, value in asdict(snapshot).items():
             print(f"  {field:20} {value}")
-        rate = await fx.get_rate_to_rub(snapshot.currency, as_of)
+        rate = await fx.get_rate_to_rub(snapshot.currency, snapshot.data_as_of)
         print(f"  курс ЦБ {rate.currency} на {rate.rate_date}: {rate.rate_to_rub} ₽ за 1")
     except MarketDataError as exc:
         print(f"  ошибка источника: {exc.code.value}: {exc}")
@@ -38,7 +39,7 @@ async def check(isin: str, as_of: date) -> bool:
 
 async def main(args: list[str]) -> int:
     isins = args[:1] or list(DEFAULT_ISINS)
-    as_of = date.fromisoformat(args[1]) if len(args) > 1 else date.today()
+    as_of = date.fromisoformat(args[1]) if len(args) > 1 else market_today()
     results = [await check(isin, as_of) for isin in isins]
     return 0 if all(results) else 1
 

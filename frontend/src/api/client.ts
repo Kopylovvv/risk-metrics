@@ -3,6 +3,8 @@ import type {
   Workspace,
   WorkspaceCreated,
   Instrument,
+  InstrumentSearchItem,
+  CalculationHistoryPage,
   CalculationResult,
   ApiError,
 } from '@/types/api';
@@ -10,11 +12,13 @@ import {
   mockOpenWorkspace,
   mockGetWorkspace,
   mockFetchInstrument,
+  mockSearchInstruments,
   mockAddTrade,
   mockUpdateTrade,
   mockDeleteTrade,
   mockRunCalculation,
   mockGetCalculation,
+  mockListCalculations,
 } from '@/mocks/data';
 
 const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -232,6 +236,26 @@ export async function fetchInstrument(isin: string): Promise<Instrument | null> 
   }
 }
 
+export async function searchInstruments(
+  query: string,
+  currencies: readonly string[],
+  signal?: AbortSignal,
+): Promise<InstrumentSearchItem[]> {
+  if (USE_MOCKS) {
+    return mockSearchInstruments(query, currencies);
+  }
+  const params = new URLSearchParams();
+  const text = query.trim();
+  if (text) params.set('q', text);
+  for (const currency of currencies) params.append('currency', currency);
+
+  const { data } = await api.get<{ items: InstrumentSearchItem[] }>('/v1/instruments', {
+    params,
+    signal,
+  });
+  return data.items;
+}
+
 export async function runCalculation(
   expectedRevision: number,
   valuationDate?: string,
@@ -257,5 +281,21 @@ export async function getCalculation(calculationId: string): Promise<Calculation
   const { data } = await api.get<CalculationResult>(
     `/v1/calculations/${calculationId}`,
   );
+  return data;
+}
+
+export async function listCalculations(
+  id: string,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<CalculationHistoryPage> {
+  const limit = 10;
+  if (USE_MOCKS) {
+    return mockListCalculations(offset, limit);
+  }
+  const { data } = await api.get<CalculationHistoryPage>(`/v1/workspaces/${id}/calculations`, {
+    params: { offset, limit },
+    signal,
+  });
   return data;
 }

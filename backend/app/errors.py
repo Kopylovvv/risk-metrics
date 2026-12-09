@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.observability import REQUEST_ID_HEADER, error_code_var, error_type, request_id_var
 from app.schemas.common import ErrorDetail, ErrorOut
 from app.services.calculation import WorkspaceEmpty
+from app.services.history import CalculationNotInWorkspace
 from app.services.workspaces import RevisionConflict, TradeNotFound
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,12 @@ def calculation_not_found() -> ApiError:
 
 def instrument_not_found() -> ApiError:
     return ApiError(404, "INSTRUMENT_NOT_FOUND", "Инструмент не найден")
+
+
+def provider_unavailable(
+    message: str = "Источник рыночных данных недоступен, повторите позже",
+) -> ApiError:
+    return ApiError(503, "PROVIDER_UNAVAILABLE", message)
 
 
 def validation_error(message: str, field: str | None = None) -> ApiError:
@@ -99,6 +106,10 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _trade_missing(_: Request, __: TradeNotFound) -> JSONResponse:
         return _json(404, ErrorOut(code="TRADE_NOT_FOUND", message="Сделка не найдена"))
 
+    @app.exception_handler(CalculationNotInWorkspace)
+    async def _calc_missing(_: Request, __: CalculationNotInWorkspace) -> JSONResponse:
+        return _json(404, ErrorOut(code="CALCULATION_NOT_FOUND", message="Расчёт не найден"))
+
     @app.exception_handler(WorkspaceEmpty)
     async def _empty(_: Request, __: WorkspaceEmpty) -> JSONResponse:
         message = "В наборе нет сделок для расчёта"
@@ -134,7 +145,7 @@ _DESCRIPTIONS = {
     ),
     409: "REVISION_CONFLICT: набор изменился, expected_revision устарел",
     422: "VALIDATION_ERROR: неверный ввод, details указывает поле; WORKSPACE_EMPTY: нет сделок",
-    503: "DATABASE_UNAVAILABLE: нет соединения с PostgreSQL",
+    503: "DATABASE_UNAVAILABLE / PROVIDER_UNAVAILABLE: недоступна БД или внешний источник",
 }
 
 

@@ -185,12 +185,15 @@ async def test_floater_uses_tz_rule(api, sources):
 
 
 async def test_sunday_valuation_shows_real_data_dates(api, sources):
-    """Оценка на воскресенье: итоги торгов за пятницу 13.11, курс ЦБ от 14.11 (82.1516)"""
+    """Оценка на воскресенье: итоги торгов за пятницу 13.11, курс ЦБ к дате котировки 13.11"""
+    _, cbr = sources
     calc, rows = await calculate(api, [USD_BOND], SUNDAY)
     usd = rows[USD_BOND]
-    assert (usd["data_as_of"], usd["fx_rate_date"]) == ("2026-11-13", "2026-11-14")
-    assert Decimal(usd["current_fair_value"]) == Decimal("-794068.328924")
-    assert close(usd["metric_value"], Decimal("410.9005534180754904995"))
+    assert (usd["data_as_of"], usd["fx_rate_date"]) == ("2026-11-13", "2026-11-13")
+    assert Decimal(usd["fx_rate_used"]) == Decimal("82.9803")
+    assert Decimal(usd["current_fair_value"]) == EXPECTED_CFV[USD_BOND]
+    assert close(usd["metric_value"], EXPECTED_DV01[USD_BOND])
+    assert cbr.requests == ["13/11/2026"]
 
 
 async def test_unknown_bond_gives_partial_and_no_total(api, sources):

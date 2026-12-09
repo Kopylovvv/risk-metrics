@@ -4,8 +4,9 @@
 Сами в БД не пишут; подключаются в app/api/deps.py
 """
 
+from app.market_data.catalog import MoexBondCatalog
 from app.market_data.cbonds import CbondsMarketData
 from app.market_data.cbr import CbrFxRates
 from app.market_data.moex import MoexMarketData
 
-__all__ = ["CbondsMarketData", "CbrFxRates", "MoexMarketData"]
+__all__ = ["CbondsMarketData", "CbrFxRates", "MoexBondCatalog", "MoexMarketData"]

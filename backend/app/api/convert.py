@@ -10,6 +10,7 @@ from app.db import (
     Trade,
     Workspace,
 )
+from app.enums import CouponType, RowErrorCode
 from app.schemas import (
     CalculationOut,
     CalculationRowOut,
@@ -17,6 +18,7 @@ from app.schemas import (
     TradeOut,
     WorkspaceOut,
 )
+from app.schemas.calculations import MissingMarketField
 from app.services.calculation import latest_calculation_id
 from app.services.market import latest_snapshots
 from app.services.workspaces import list_trades
@@ -68,6 +70,26 @@ async def workspace_out(db: AsyncSession, workspace: Workspace) -> WorkspaceOut:
     )
 
 
+def _missing_market_fields(
+    result: CalculationResult, methodology_version: str
+) -> list[MissingMarketField]:
+    if result.error_code != RowErrorCode.MISSING_MARKET_DATA:
+        return []
+
+    snapshot = result.snapshot
+    if snapshot is None:
+        return ["quote"]
+
+    fields: tuple[MissingMarketField, ...] = ("nominal", "price_pct")
+    if methodology_version != "dv01-v1":
+        fields += ("accrued_interest",)
+    if snapshot.coupon_type == CouponType.FLOATING:
+        fields += ("coupon_frequency",)
+    elif snapshot.coupon_type in (CouponType.FIXED, CouponType.ZERO):
+        fields += ("duration_mod", "convexity")
+    return [field for field in fields if getattr(snapshot, field) is None]
+
+
 def calculation_out(run: CalculationRun, results: list[CalculationResult]) -> CalculationOut:
     rows = [
         CalculationRowOut(
@@ -76,12 +98,15 @@ def calculation_out(run: CalculationRun, results: list[CalculationResult]) -> Ca
             quantity=r.input_quantity,
             status=r.status,
             error_code=r.error_code,
+            missing_market_fields=_missing_market_fields(r, run.methodology_version),
             provider=r.snapshot.provider if r.snapshot else None,
             data_as_of=r.snapshot.data_as_of if r.snapshot else None,
             currency=r.snapshot.currency if r.snapshot else None,
             settlement_currency=r.snapshot.settlement_currency if r.snapshot else None,
             fx_source=r.fx_rate.source if r.fx_rate else None,
             fx_rate_date=r.fx_rate.rate_date if r.fx_rate else None,
+            market_data_fallback=r.market_data_fallback,
+            fx_rate_fallback=r.fx_rate_fallback,
             nominal_used=r.nominal_used,
             price_pct_used=r.price_pct_used,
             accrued_interest_used=r.accrued_interest_used,
