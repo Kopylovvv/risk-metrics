@@ -41,6 +41,23 @@ function rowSource(row: CalculationRow): RowSourceInfo | null {
   };
 }
 
+function FailedRowStatus({ row }: { row: CalculationRow }) {
+  const { label, hint } = rowErrorText(row.errorCode, row.missingMarketFields);
+  return (
+    <div className="mx-auto min-w-36 max-w-48 text-left">
+      <span
+        className="inline-flex items-center rounded border border-red-500/20 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-400"
+        title={row.errorCode ?? undefined}
+      >
+        {label}
+      </span>
+      <p className="mt-1 text-[11px] leading-snug text-slate-300">
+        {hint === row.errorCode ? 'Расчёт этой позиции завершился ошибкой.' : hint}
+      </p>
+    </div>
+  );
+}
+
 interface ResultsPanelProps {
   result: CalculationResult | null;
   loading: boolean;
@@ -318,14 +335,7 @@ export default function ResultsPanel({
                               <span className="inline-flex items-center text-[11px] text-emerald-400 font-medium bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                                 Ок
                               </span>
-                            ) : (
-                              <span
-                                className="inline-flex items-center text-[11px] text-red-400 font-medium bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20"
-                                title={`${rowErrorText(row.errorCode).hint} (${row.errorCode ?? 'нет кода'})`}
-                              >
-                                {rowErrorText(row.errorCode).label}
-                              </span>
-                            )}
+                            ) : <FailedRowStatus row={row} />}
                           </td>
                         </tr>
                       ))}

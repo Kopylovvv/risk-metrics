@@ -42,12 +42,22 @@ export interface WorkspaceCreated extends Workspace {
   csrfToken: string;
 }
 
+export type MissingMarketField =
+  | 'quote'
+  | 'nominal'
+  | 'price_pct'
+  | 'accrued_interest'
+  | 'duration_mod'
+  | 'convexity'
+  | 'coupon_frequency';
+
 export interface CalculationRow {
   tradeId: string | null;
   isin: string;
   quantity: number;
   status: 'success' | 'failed';
   errorCode: string | null;
+  missingMarketFields?: MissingMarketField[];
   provider: string | null;
   dataAsOf: string | null;
   currency: string | null;
