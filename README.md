@@ -2,6 +2,8 @@
 
 Стенд команды: https://teahorses.mhimf.net/ .
 
+[Итоговое ТЗ модуля к четвёртому показу](docs/module-spec.md).
+
 Материалы третьего показа: [сценарий](docs/sprint3-demo.md),
 [презентация PowerPoint](docs/presentation-sprint3.pptx),
 [спецификация текущего frontend для сверки](docs/frontend-current-spec.md).
