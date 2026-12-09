@@ -1,16 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <rect width="16" height="16" rx="3" fill="#0b1220"/>
   <!-- Открытие новой свечи совпадает с закрытием предыдущей. -->
-  <g fill="#28c878">
-    <rect x="3" y="3" width="1" height="10"/>
-    <rect x="2" y="5" width="3" height="6"/>
-  </g>
   <g fill="#f05d6c">
-    <rect x="7" y="3" width="1" height="12"/>
-    <rect x="6" y="5" width="3" height="8"/>
+    <rect x="3" y="1" width="1" height="8"/>
+    <rect x="2" y="3" width="3" height="4"/>
+    <rect x="7" y="5" width="1" height="10"/>
+    <rect x="6" y="7" width="3" height="6"/>
   </g>
   <g fill="#28c878">
-    <rect x="11" y="1" width="1" height="13"/>
-    <rect x="10" y="3" width="3" height="10"/>
+    <rect x="11" y="2" width="1" height="12"/>
+    <rect x="10" y="4" width="3" height="9"/>
   </g>
 </svg>
